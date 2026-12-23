@@ -65,6 +65,38 @@ NetSentry AI provides seven integrated application pages.
 | Reports           | Security report preview and export                 |
 | Settings          | Configurable monitoring and detection parameters   |
 
+## Application Screenshots
+
+> Screenshots demonstrate actual NetSentry AI functionality using synthetic network traffic.
+
+### Dashboard
+
+![Dashboard](documentation/screenshots/Dashboard.png)
+
+### Network Analytics
+
+![Network Analytics](documentation/screenshots/Network%20Analytics.png)
+
+### Security Center
+
+![Security Center](documentation/screenshots/Security%20Center.png)
+
+### AI Security Assistant
+
+![AI Security Assistant](documentation/screenshots/AI%20Security%20Assistant.png)
+
+### Historical Analytics
+
+![Historical Analytics](documentation/screenshots/History.png)
+
+### Security Reports
+
+![Security Reports](documentation/screenshots/Reports.png)
+
+### Application Settings
+
+![Application Settings](documentation/screenshots/Settings.png)
+
 ## System Architecture
 
 ```mermaid
