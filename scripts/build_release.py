@@ -100,6 +100,32 @@ for filename in [
 
 # Section 7: Validate approved files
 
+
+# Include application screenshots in the release.
+
+screenshot_directory = PROJECT_ROOT / "documentation" / "screenshots"
+
+screenshot_names = [
+    "Dashboard.png",
+    "Network Analytics.png",
+    "Security Center.png",
+    "AI Security Assistant.png",
+    "History.png",
+    "Reports.png",
+    "Settings.png"
+]
+
+for filename in screenshot_names:
+    screenshot = screenshot_directory / filename
+
+    if not screenshot.is_file():
+        raise FileNotFoundError(screenshot)
+
+    if screenshot.stat().st_size == 0:
+        raise ValueError(f"Empty screenshot: {screenshot}")
+
+    APPROVED_FILES.append(screenshot)
+
 APPROVED_FILES = sorted(set(APPROVED_FILES))
 
 for path in APPROVED_FILES:
