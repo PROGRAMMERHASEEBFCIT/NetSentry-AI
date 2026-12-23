@@ -1,0 +1,52 @@
+# Python virtual environments
+venv/
+.venv/
+
+# Python cache
+__pycache__/
+*.py[cod]
+
+# Source backups
+*.bak
+
+# Private network captures
+*.pcap
+*.pcapng
+network_capture/*
+
+# Generated reports
+reports/*
+
+# Private databases
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+*.sqlite
+*.sqlite3
+
+# Local configuration
+config/settings.json
+
+# Application logs
+logs/
+*.log
+
+# Distribution and build files
+dist/
+build/
+*.egg-info/
+
+# Credentials and environment variables
+.env
+.env.*
+*.pem
+*.key
+
+# IDE configuration
+.vscode/
+.idea/
+
+# Temporary files
+*.tmp
+*.swp

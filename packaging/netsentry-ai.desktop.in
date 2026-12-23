@@ -1,0 +1,14 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=NetSentry AI
+GenericName=Network Security Analyzer
+Comment=Local AI-powered network monitoring and security analysis
+Exec="@PROJECT_ROOT@/scripts/launch_netsentry.sh"
+Icon=@PROJECT_ROOT@/assets/icons/netsentry-ai-256.png
+Path=@PROJECT_ROOT@
+Terminal=false
+Categories=System;Security;
+Keywords=Network;Cybersecurity;AI;Wireshark;Monitoring;
+StartupNotify=true
+StartupWMClass=NetSentry AI
