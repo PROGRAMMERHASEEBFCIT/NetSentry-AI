@@ -141,4 +141,3 @@ Final strict resource management verification:
 Day 03 will begin continuous network monitoring
 integration using the infrastructure established
 during Days 01 and 02.
-
