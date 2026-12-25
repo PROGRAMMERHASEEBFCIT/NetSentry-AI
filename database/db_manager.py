@@ -86,6 +86,11 @@ def initialize_database():
 
         connection.close()
 
+    # Apply versioned database migrations.
+    from database.migration_manager import run_migrations
+
+    run_migrations(database_path)
+
 
 # Section 4: Save monitoring session
 

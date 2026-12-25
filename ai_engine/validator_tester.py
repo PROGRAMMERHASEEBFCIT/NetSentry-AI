@@ -2,6 +2,7 @@ from ai_engine.response_validator import validate_response
 from ai_engine.response_validator import build_safe_fallback
 from ai_engine.prompt_builder import extract_security_context
 from backend.report_manager import generate_report
+from tests.ai_fixture_generator import generate_ai_fixture
 
 # Section 1: Prepare controlled network evidence
 
@@ -9,6 +10,7 @@ from backend.report_manager import generate_report
 def prepare_intelligence():
 
     report = generate_report(
+        capture_path=generate_ai_fixture(),
         settings={
             "icmp_threshold": 25,
             "port_scan_threshold": 10,

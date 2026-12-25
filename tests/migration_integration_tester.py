@@ -1,0 +1,179 @@
+"""Integration tests for database initialization and upgrades."""
+
+import sqlite3
+import tempfile
+import unittest
+
+from pathlib import Path
+from unittest.mock import patch
+
+from database.db_manager import initialize_database
+
+from database.migration_manager import (
+    get_schema_version,
+    run_migrations
+)
+
+
+class MigrationIntegrationTests(unittest.TestCase):
+
+    def setUp(self):
+
+        self.directory = tempfile.TemporaryDirectory()
+
+        self.addCleanup(self.directory.cleanup)
+
+        self.path = (
+            Path(self.directory.name) / "test.db"
+        )
+
+        self.patcher = patch(
+            "database.db_manager.database_path",
+            self.path
+        )
+
+        self.patcher.start()
+
+        self.addCleanup(self.patcher.stop)
+
+    def test_fresh_installation(self):
+
+        initialize_database()
+
+        self.assertEqual(
+            get_schema_version(self.path),
+            2
+        )
+
+        with sqlite3.connect(self.path) as connection:
+
+            tables = {
+                row[0]
+                for row in connection.execute("""
+                    SELECT name
+                    FROM sqlite_master
+                    WHERE type = 'table'
+                    AND name NOT LIKE 'sqlite_%'
+                """)
+            }
+
+        expected = {
+            "monitoring_sessions",
+            "security_alerts",
+            "protocol_statistics",
+            "schema_migrations",
+            "monitoring_runs",
+            "traffic_metrics"
+        }
+
+        self.assertEqual(tables, expected)
+
+    def test_repeated_initialization(self):
+
+        initialize_database()
+
+        initialize_database()
+
+        self.assertEqual(
+            run_migrations(self.path),
+            []
+        )
+
+        with sqlite3.connect(self.path) as connection:
+
+            count = connection.execute("""
+                SELECT COUNT(*)
+                FROM schema_migrations
+            """).fetchone()[0]
+
+        self.assertEqual(count, 2)
+
+    def test_legacy_data_preservation(self):
+
+        # Create the original database without migrations.
+        with patch(
+            "database.migration_manager.run_migrations"
+        ):
+            initialize_database()
+
+        with sqlite3.connect(self.path) as connection:
+
+            cursor = connection.execute("""
+                INSERT INTO monitoring_sessions (
+                    timestamp,
+                    capture_file,
+                    total_packets,
+                    total_bytes,
+                    total_alerts,
+                    security_status
+                )
+                VALUES (?, ?, ?, ?, ?, ?)
+            """, (
+                "2026-01-01T12:00:00+00:00",
+                "synthetic.pcapng",
+                100,
+                50000,
+                0,
+                "No thresholds exceeded"
+            ))
+
+            session_id = cursor.lastrowid
+
+        initialize_database()
+
+        self.assertEqual(
+            get_schema_version(self.path),
+            2
+        )
+
+        with sqlite3.connect(self.path) as connection:
+
+            row = connection.execute("""
+                SELECT total_packets, total_bytes
+                FROM monitoring_sessions
+                WHERE session_id = ?
+            """, (session_id,)).fetchone()
+
+        self.assertEqual(row, (100, 50000))
+
+    def test_database_integrity(self):
+
+        initialize_database()
+
+        with sqlite3.connect(self.path) as connection:
+
+            integrity = connection.execute(
+                "PRAGMA integrity_check"
+            ).fetchone()[0]
+
+            violations = connection.execute(
+                "PRAGMA foreign_key_check"
+            ).fetchall()
+
+        self.assertEqual(integrity, "ok")
+
+        self.assertEqual(violations, [])
+
+    def test_unknown_schema_version(self):
+
+        initialize_database()
+
+        with sqlite3.connect(self.path) as connection:
+
+            connection.execute("""
+                INSERT INTO schema_migrations
+                VALUES (?, ?, ?)
+            """, (
+                999,
+                "Unsupported future version",
+                "2026-01-01T12:00:00+00:00"
+            ))
+
+        with self.assertRaises(RuntimeError):
+
+            run_migrations(self.path)
+
+
+if __name__ == "__main__":
+
+    unittest.main(verbosity=2)

@@ -7,6 +7,7 @@ from ai_engine.factual_engine import correct_spelling
 from ai_engine.prompt_builder import extract_security_context
 
 from backend.report_manager import generate_report
+from tests.ai_fixture_generator import generate_ai_fixture
 
 # Section 1: Initialize test counters
 
@@ -49,7 +50,8 @@ def prepare_test_intelligence():
         "dns_label_threshold": 7,
     }
 
-    report = generate_report(settings=settings)
+    report = generate_report(
+        capture_path=generate_ai_fixture(),settings=settings)
 
     context = extract_security_context(report)
 

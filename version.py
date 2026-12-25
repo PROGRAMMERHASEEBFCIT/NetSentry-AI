@@ -2,7 +2,7 @@
 
 APP_NAME = "NetSentry AI"
 
-APP_VERSION = "1.0.0-rc1"
+APP_VERSION = "2.0.0-dev"
 
 APP_DESCRIPTION = (
     "Local AI-powered network monitoring "
@@ -11,4 +11,4 @@ APP_DESCRIPTION = (
 
 APP_AUTHOR = "Haseeb Sadiq"
 
-APP_RELEASE_STAGE = "Release Candidate"
+APP_RELEASE_STAGE = "Development"
