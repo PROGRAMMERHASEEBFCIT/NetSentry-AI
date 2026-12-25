@@ -1,6 +1,7 @@
 """Integration tests for database initialization and upgrades."""
 
 import sqlite3
+from contextlib import closing
 import tempfile
 import unittest
 
@@ -45,7 +46,7 @@ class MigrationIntegrationTests(unittest.TestCase):
             2
         )
 
-        with sqlite3.connect(self.path) as connection:
+        with closing(sqlite3.connect(self.path)) as connection, connection:
 
             tables = {
                 row[0]
@@ -79,7 +80,7 @@ class MigrationIntegrationTests(unittest.TestCase):
             []
         )
 
-        with sqlite3.connect(self.path) as connection:
+        with closing(sqlite3.connect(self.path)) as connection, connection:
 
             count = connection.execute("""
                 SELECT COUNT(*)
@@ -96,7 +97,7 @@ class MigrationIntegrationTests(unittest.TestCase):
         ):
             initialize_database()
 
-        with sqlite3.connect(self.path) as connection:
+        with closing(sqlite3.connect(self.path)) as connection, connection:
 
             cursor = connection.execute("""
                 INSERT INTO monitoring_sessions (
@@ -126,7 +127,7 @@ class MigrationIntegrationTests(unittest.TestCase):
             2
         )
 
-        with sqlite3.connect(self.path) as connection:
+        with closing(sqlite3.connect(self.path)) as connection, connection:
 
             row = connection.execute("""
                 SELECT total_packets, total_bytes
@@ -140,7 +141,7 @@ class MigrationIntegrationTests(unittest.TestCase):
 
         initialize_database()
 
-        with sqlite3.connect(self.path) as connection:
+        with closing(sqlite3.connect(self.path)) as connection, connection:
 
             integrity = connection.execute(
                 "PRAGMA integrity_check"
@@ -158,7 +159,7 @@ class MigrationIntegrationTests(unittest.TestCase):
 
         initialize_database()
 
-        with sqlite3.connect(self.path) as connection:
+        with closing(sqlite3.connect(self.path)) as connection, connection:
 
             connection.execute("""
                 INSERT INTO schema_migrations

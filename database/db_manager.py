@@ -2,6 +2,11 @@ import sqlite3
 import json
 from pathlib import Path
 
+from database.connection_manager import (
+    create_connection,
+    configure_database
+)
+
 # Section 1: Database location
 
 project_root = Path(__file__).resolve().parent.parent
@@ -13,18 +18,15 @@ database_path = project_root / "database" / "netsentry.db"
 
 
 def get_connection():
-
-    connection = sqlite3.connect(database_path)
-
-    connection.execute("PRAGMA foreign_keys = ON")
-
-    return connection
+    return create_connection(database_path)
 
 
 # Section 3: Initialize database
 
 
 def initialize_database():
+
+    configure_database(database_path)
 
     connection = get_connection()
 

@@ -4,7 +4,11 @@ import math
 import sqlite3
 
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from core.time_utils import (
+    utc_now,
+    normalize_timestamp,
+    format_timestamp
+)
 
 from database.db_manager import get_connection
 
@@ -15,23 +19,6 @@ FINAL_STATUSES = {
     "failed",
     "interrupted"
 }
-
-
-def utc_now():
-    """Return the current UTC timestamp."""
-
-    return datetime.now(timezone.utc).isoformat()
-
-
-def normalize_timestamp(value):
-    """Validate and normalize a timestamp to UTC."""
-
-    timestamp = datetime.fromisoformat(value)
-
-    if timestamp.tzinfo is None:
-        raise ValueError("Timestamp must include a timezone.")
-
-    return timestamp.astimezone(timezone.utc)
 
 
 def validate_count(value, name):
@@ -169,8 +156,8 @@ def record_metric(
             VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         """, (
             run_id,
-            start.isoformat(),
-            end.isoformat(),
+            format_timestamp(start),
+            format_timestamp(end),
             duration,
             packet_count,
             byte_count,
@@ -198,7 +185,7 @@ def finish_run(
     dropped_packets=None,
     error_message=None
 ):
-    """Finalize a continuous monitoring run."""
+    """Finalize a monitoring run with consistent timestamps."""
 
     if status not in FINAL_STATUSES:
         raise ValueError("Invalid final status.")
@@ -211,6 +198,34 @@ def finish_run(
 
     with transaction() as connection:
 
+        run = connection.execute("""
+            SELECT started_at, status
+            FROM monitoring_runs
+            WHERE run_id = ?
+        """, (run_id,)).fetchone()
+
+        if run is None or run[1] != "running":
+            raise RuntimeError(
+                "Active monitoring run not found."
+            )
+
+        ended_at = max(
+            normalize_timestamp(utc_now()),
+            normalize_timestamp(run[0])
+        )
+
+        latest_metric = connection.execute("""
+            SELECT MAX(window_end)
+            FROM traffic_metrics
+            WHERE run_id = ?
+        """, (run_id,)).fetchone()[0]
+
+        if latest_metric is not None:
+            ended_at = max(
+                ended_at,
+                normalize_timestamp(latest_metric)
+            )
+
         cursor = connection.execute("""
             UPDATE monitoring_runs
             SET status = ?,
@@ -221,7 +236,7 @@ def finish_run(
               AND status = 'running'
         """, (
             status,
-            utc_now(),
+            format_timestamp(ended_at),
             dropped_packets,
             error_message,
             run_id
@@ -229,7 +244,7 @@ def finish_run(
 
         if cursor.rowcount != 1:
             raise RuntimeError(
-                "Active monitoring run not found."
+                "Unable to finalize monitoring run."
             )
 
 

@@ -4,6 +4,8 @@ import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 
+from database.connection_manager import create_connection
+
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
@@ -31,10 +33,7 @@ def run_migrations(database_path=DATABASE_PATH):
 
     database_path = Path(database_path)
 
-    connection = sqlite3.connect(
-        database_path,
-        timeout=10
-    )
+    connection = create_connection(database_path)
 
     try:
         connection.execute("PRAGMA foreign_keys = ON")
@@ -60,6 +59,15 @@ def run_migrations(database_path=DATABASE_PATH):
         if unknown_versions:
             raise RuntimeError(
                 f"Unsupported database versions: {unknown_versions}"
+            )
+
+        expected_versions = set(
+            range(1, max(applied_versions, default=0) + 1)
+        )
+
+        if applied_versions != expected_versions:
+            raise RuntimeError(
+                "Database migration history contains gaps."
             )
 
         newly_applied = []
@@ -104,7 +112,7 @@ def run_migrations(database_path=DATABASE_PATH):
 def get_schema_version(database_path=DATABASE_PATH):
     """Return the current database schema version."""
 
-    connection = sqlite3.connect(database_path)
+    connection = create_connection(database_path)
 
     try:
         table_exists = connection.execute("""
