@@ -32,12 +32,12 @@ from database.migration_manager import run_migrations
 class CaptureConfigTests(unittest.TestCase):
 
     def test_defaults(self):
-        config = CaptureConfig("wlp5s0")
+        config = CaptureConfig("test0")
         self.assertEqual(config.rotation_seconds, 5)
         self.assertEqual(config.max_files, 10)
 
     def test_storage_budget(self):
-        config = CaptureConfig("wlp5s0")
+        config = CaptureConfig("test0")
         self.assertEqual(config.storage_budget_kb, 200000)
 
     def test_invalid_interface(self):
@@ -51,20 +51,20 @@ class CaptureConfigTests(unittest.TestCase):
             with self.subTest(duration=duration):
                 with self.assertRaises(ValueError):
                     CaptureConfig(
-                        "wlp5s0",
+                        "test0",
                         rotation_seconds=duration
                     )
 
         with self.assertRaises(TypeError):
             CaptureConfig(
-                "wlp5s0",
+                "test0",
                 rotation_seconds=True
             )
 
     def test_excessive_storage(self):
         with self.assertRaises(ValueError):
             CaptureConfig(
-                "wlp5s0",
+                "test0",
                 file_size_kb=100000,
                 max_files=100
             )
@@ -84,7 +84,7 @@ class CaptureControllerTests(unittest.TestCase):
     def test_command_construction(self):
         command = self.controller._build_command(
             "/usr/bin/dumpcap",
-            CaptureConfig("wlp5s0"),
+            CaptureConfig("test0"),
             Path("/tmp/test_capture")
         )
         self.assertIn("-p", command)
