@@ -30,6 +30,7 @@ from frontend.pages.ai_assistant import AIAssistantPage
 from frontend.pages.history import HistoryPage
 from frontend.pages.reports import ReportsPage
 from frontend.pages.settings import SettingsPage
+from frontend.pages.live_monitoring import LiveMonitoringPage
 
 from frontend.workers.capture_worker import CaptureWorker
 
@@ -106,7 +107,8 @@ class MainWindow(QMainWindow):
 
         content_layout.addWidget(self.create_header())
 
-        content_layout.addWidget(self.create_monitoring_panel())
+        self.monitoring_panel = self.create_monitoring_panel()
+        content_layout.addWidget(self.monitoring_panel)
 
         self.pages = QStackedWidget()
 
@@ -194,6 +196,7 @@ class MainWindow(QMainWindow):
             "History",
             "Reports",
             "Settings",
+            "Live Monitoring",
         ]
 
         self.navigation_group = QButtonGroup(self)
@@ -208,7 +211,7 @@ class MainWindow(QMainWindow):
 
             button.setCheckable(True)
 
-            button.setMinimumHeight(45)
+            button.setMinimumHeight(38)
 
             self.navigation_group.addButton(button, index)
 
@@ -335,7 +338,7 @@ class MainWindow(QMainWindow):
 
         controls.addStretch()
 
-        self.start_button = QPushButton("Start Monitoring")
+        self.start_button = QPushButton("Start Fixed Capture")
 
         self.start_button.clicked.connect(self.start_monitoring)
 
@@ -366,6 +369,12 @@ class MainWindow(QMainWindow):
     # Section 7: Network interface discovery
 
     def load_interfaces(self):
+
+        if self.capture_worker is not None:
+            return
+
+        if self.is_live_monitoring_active():
+            return
 
         previous_interface = self.interface_selector.currentText()
 
@@ -439,6 +448,14 @@ class MainWindow(QMainWindow):
 
         self.settings_page.settings_saved.connect(self.apply_application_settings)
 
+        self.live_monitoring_page = LiveMonitoringPage(
+            can_start=self.can_start_live_monitoring
+        )
+
+        self.live_monitoring_page.active_changed.connect(
+            self.live_monitoring_activity_changed
+        )
+
         application_pages = [
             self.dashboard_page,
             self.network_page,
@@ -447,6 +464,7 @@ class MainWindow(QMainWindow):
             self.history_page,
             self.reports_page,
             self.settings_page,
+            self.live_monitoring_page,
         ]
 
         for page in application_pages:
@@ -464,7 +482,9 @@ class MainWindow(QMainWindow):
         self.duration_selector.setValue(settings["capture_duration"])
 
         self.start_button.setEnabled(
-            self.capture_worker is None and self.interface_selector.count() > 0
+            self.capture_worker is None
+            and not self.is_live_monitoring_active()
+            and self.interface_selector.count() > 0
         )
 
         self.monitoring_status.setText(
@@ -476,6 +496,17 @@ class MainWindow(QMainWindow):
     def start_monitoring(self):
 
         if self.capture_worker is not None:
+
+            return
+
+        if self.is_live_monitoring_active():
+
+            QMessageBox.information(
+                self,
+                "Live Monitoring Active",
+                "Stop continuous monitoring before "
+                "starting a traditional capture."
+            )
 
             return
 
@@ -536,6 +567,15 @@ class MainWindow(QMainWindow):
 
             return
 
+        if self.is_live_monitoring_active():
+            return
+
+        if self.capture_worker is not None:
+            return
+
+        if self.ai_page.is_busy():
+            return
+
         self.set_monitoring_state(True)
 
         self.capture_worker = CaptureWorker(interface, duration)
@@ -554,27 +594,73 @@ class MainWindow(QMainWindow):
 
     def set_monitoring_state(self, active):
 
+        live_active = self.is_live_monitoring_active()
+
+        busy = active or live_active
+
         self.start_button.setEnabled(
-            not active
+            not busy
             and self.interface_selector.count() > 0
             and self.configuration_error is None
         )
 
-        self.interface_selector.setEnabled(not active)
+        self.interface_selector.setEnabled(not busy)
 
-        self.duration_selector.setEnabled(not active)
+        self.duration_selector.setEnabled(not busy)
 
-        self.refresh_interfaces_button.setEnabled(not active)
+        self.refresh_interfaces_button.setEnabled(not busy)
 
-        self.ai_page.setEnabled(not active)
+        self.ai_page.setEnabled(not busy)
 
-        self.reports_page.setEnabled(not active)
+        self.reports_page.setEnabled(not busy)
 
-        # Prevent configuration changes during monitoring
-
-        self.settings_page.setEnabled(not active)
+        self.settings_page.setEnabled(not busy)
 
         self.progress_bar.setVisible(active)
+
+        if hasattr(self, "live_monitoring_page"):
+
+            self.live_monitoring_page.set_external_blocked(
+                active
+            )
+
+    def is_live_monitoring_active(self):
+
+        page = getattr(
+            self,
+            "live_monitoring_page",
+            None
+        )
+
+        return page is not None and page.is_active()
+
+    def can_start_live_monitoring(self):
+
+        return (
+            self.capture_worker is None
+            and not self.ai_page.is_busy()
+            and not self.is_live_monitoring_active()
+        )
+
+    def live_monitoring_activity_changed(self, active):
+
+        self.set_monitoring_state(
+            self.capture_worker is not None
+        )
+
+        if active:
+
+            self.monitoring_status.setText(
+                "Continuous monitoring active. "
+                "Traditional capture temporarily unavailable."
+            )
+
+        else:
+
+            self.monitoring_status.setText(
+                "Continuous monitoring finished. "
+                "See Live Monitoring for results."
+            )
 
     # Section 12: Monitoring progress
 
@@ -654,9 +740,34 @@ class MainWindow(QMainWindow):
 
         self.pages.setCurrentIndex(index)
 
+        self.monitoring_panel.setVisible(index != 7)
+
     # Section 18: Safe application shutdown
 
     def closeEvent(self, event):
+
+        if self.is_live_monitoring_active():
+
+            self.live_monitoring_page.stop_monitoring()
+
+            self.change_page(7)
+
+            button = self.navigation_group.button(7)
+
+            if button is not None:
+                button.setChecked(True)
+
+            event.ignore()
+
+            QMessageBox.information(
+                self,
+                "Stopping Live Monitoring",
+                "Continuous monitoring is being stopped safely. "
+                "Close the application again once monitoring "
+                "has finished."
+            )
+
+            return
 
         if self.capture_worker is not None:
 
