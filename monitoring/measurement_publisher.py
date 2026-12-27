@@ -86,7 +86,7 @@ class MeasurementPublisher:
             }
         )
 
-        monitoring_repository.record_metric(
+        metric_id = monitoring_repository.record_metric(
             run_id=run_id,
             window_start=start_text,
             window_end=end_text,
@@ -98,6 +98,7 @@ class MeasurementPublisher:
 
         return {
             "run_id": run_id,
+            "metric_id": metric_id,
             "persisted": True,
             "event_published": accepted,
             "event_id": event.event_id

@@ -1,6 +1,11 @@
 """Process traffic measurements and live security findings."""
 
 from threading import Lock
+import sqlite3
+
+from core.resource_errors import ResourceLimitExceeded
+
+from database import topology_repository
 
 from core.time_utils import format_timestamp
 
@@ -62,6 +67,85 @@ class SecurityResultHandler(PersistentResultHandler):
         self._last_security_error = None
 
         self._observation_origin = None
+
+        self._topology_lock = Lock()
+
+        self._topology_persisted = 0
+
+        self._topology_failures = 0
+
+        self._topology_skipped = 0
+
+        self._topology_new_endpoints = 0
+
+        self._topology_new_connections = 0
+
+        self._topology_mapped_packets = 0
+
+        self._topology_mapped_bytes = 0
+
+        self._last_topology_error = None
+
+    def _process_topology(self, result, features):
+
+        with self._topology_lock:
+
+            if features.topology_error is not None:
+
+                self._topology_failures += 1
+
+                self._last_topology_error = (
+                    features.topology_error
+                )
+
+                return
+
+            if features.topology is None:
+
+                self._topology_skipped += 1
+
+                return
+
+            try:
+
+                stored = topology_repository.record_topology(
+                    run_id=self._run_id,
+                    metric_id=result["metric_id"],
+                    snapshot=features.topology
+                )
+
+            except (
+                ResourceLimitExceeded,
+                sqlite3.Error,
+                OverflowError
+            ) as error:
+
+                self._topology_failures += 1
+
+                self._last_topology_error = (
+                    f"{type(error).__name__}: "
+                    f"{str(error)[:250]}"
+                )
+
+                return
+
+            self._topology_persisted += 1
+
+            self._topology_new_endpoints += (
+                stored["new_endpoints"]
+            )
+
+            self._topology_new_connections += (
+                stored["new_connections"]
+            )
+
+            self._topology_mapped_packets += (
+                stored["mapped_packets"]
+            )
+
+            self._topology_mapped_bytes += (
+                stored["mapped_bytes"]
+            )
 
     def __call__(self, job, features):
 
@@ -146,6 +230,11 @@ class SecurityResultHandler(PersistentResultHandler):
 
                 raise
 
+        self._process_topology(
+            result,
+            features
+        )
+
         return result
 
     def statistics(self):
@@ -170,6 +259,19 @@ class SecurityResultHandler(PersistentResultHandler):
                 "deduplication": (
                     self._deduplicator.statistics()
                 )
+            }
+
+        with self._topology_lock:
+
+            result["topology"] = {
+                "persisted_windows": self._topology_persisted,
+                "failed_windows": self._topology_failures,
+                "skipped_windows": self._topology_skipped,
+                "new_endpoints": self._topology_new_endpoints,
+                "new_connections": self._topology_new_connections,
+                "mapped_packets": self._topology_mapped_packets,
+                "mapped_bytes": self._topology_mapped_bytes,
+                "last_error": self._last_topology_error
             }
 
         return result

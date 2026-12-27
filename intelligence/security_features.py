@@ -5,6 +5,8 @@ from ipaddress import ip_address
 
 from monitoring.traffic_metrics import TrafficMetrics
 
+from topology.topology_snapshot import TopologySnapshot
+
 
 @dataclass(frozen=True, slots=True)
 class SecurityFeatures:
@@ -27,6 +29,10 @@ class SecurityFeatures:
 
     syn_by_source: tuple = ()
     syn_ports_by_pair: tuple = ()
+
+    topology: TopologySnapshot | None = None
+
+    topology_error: str | None = None
 
     def __post_init__(self):
 
@@ -80,6 +86,37 @@ class SecurityFeatures:
             raise ValueError("Invalid destination count.")
 
         self._validate_syn_features()
+
+        if self.topology is not None:
+
+            if not isinstance(
+                self.topology,
+                TopologySnapshot
+            ):
+
+                raise TypeError("Invalid topology snapshot.")
+
+            if self.topology.metrics != self.metrics:
+
+                raise ValueError(
+                    "Topology and security metrics differ."
+                )
+
+        if self.topology_error is not None:
+
+            if (
+                not isinstance(self.topology_error, str)
+                or not self.topology_error.strip()
+                or len(self.topology_error) > 300
+            ):
+
+                raise ValueError("Invalid topology error.")
+
+            if self.topology is not None:
+
+                raise ValueError(
+                    "Topology snapshot and error cannot coexist."
+                )
 
     @staticmethod
     def _validate_address(address):

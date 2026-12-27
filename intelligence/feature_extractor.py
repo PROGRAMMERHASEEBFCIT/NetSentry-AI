@@ -22,10 +22,16 @@ from monitoring.traffic_collector import TrafficCollector
 from monitoring.traffic_metrics import TrafficMetrics
 from intelligence.security_features import SecurityFeatures
 
+from topology.topology_collector import TopologyCollector
+from topology.topology_limits import (
+    TopologyLimits,
+    DEFAULT_TOPOLOGY_LIMITS
+)
+
 
 class FeatureExtractor:
 
-    def __init__(self, limits=None):
+    def __init__(self, limits=None, topology_limits=None):
 
         if limits is None:
             limits = DEFAULT_RESOURCE_LIMITS
@@ -34,6 +40,16 @@ class FeatureExtractor:
             raise TypeError("Invalid resource limits.")
 
         self.limits = limits
+
+        if topology_limits is None:
+
+            topology_limits = DEFAULT_TOPOLOGY_LIMITS
+
+        if not isinstance(topology_limits, TopologyLimits):
+
+            raise TypeError("Invalid topology limits.")
+
+        self.topology_limits = topology_limits
 
         self._reader = BoundedSubprocessReader(limits)
 
@@ -169,6 +185,12 @@ class FeatureExtractor:
             maxsize=self.limits.address_cache_capacity
         )(self.normalize_address)
 
+        topology_collector = TopologyCollector(
+            self.topology_limits
+        )
+
+        topology_error = None
+
         syn_port_entries = 0
 
         packet_count = 0
@@ -288,9 +310,13 @@ class FeatureExtractor:
 
                 protocols["icmp"] += 1
 
+                packet_protocol = "ICMP"
+
             elif tcp_port:
 
                 protocols["tcp"] += 1
+
+                packet_protocol = "TCP"
 
                 port = int(tcp_port)
 
@@ -348,9 +374,30 @@ class FeatureExtractor:
 
                 protocols["udp"] += 1
 
+                packet_protocol = "UDP"
+
             else:
 
                 protocols["other"] += 1
+
+                packet_protocol = "Other"
+
+            if topology_collector is not None:
+
+                try:
+
+                    topology_collector.observe(
+                        source,
+                        destination,
+                        packet_protocol,
+                        length
+                    )
+
+                except ResourceLimitExceeded as error:
+
+                    topology_error = str(error)[:300]
+
+                    topology_collector = None
 
         metrics = TrafficMetrics(
             packet_count=packet_count,
@@ -358,8 +405,20 @@ class FeatureExtractor:
             duration_seconds=duration_seconds
         )
 
+        topology_snapshot = None
+
+        if topology_collector is not None:
+
+            topology_snapshot = (
+                topology_collector.build_snapshot(metrics)
+            )
+
         return SecurityFeatures(
             metrics=metrics,
+
+            topology=topology_snapshot,
+
+            topology_error=topology_error,
 
             tcp_packets=protocols["tcp"],
             udp_packets=protocols["udp"],

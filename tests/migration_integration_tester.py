@@ -43,7 +43,7 @@ class MigrationIntegrationTests(unittest.TestCase):
 
         self.assertEqual(
             get_schema_version(self.path),
-            3
+            4
         )
 
         with closing(sqlite3.connect(self.path)) as connection, connection:
@@ -65,7 +65,10 @@ class MigrationIntegrationTests(unittest.TestCase):
             "schema_migrations",
             "monitoring_runs",
             "traffic_metrics",
-            "live_security_alerts"
+            "live_security_alerts",
+            "topology_windows",
+            "network_endpoints",
+            "network_connections"
         }
 
         self.assertEqual(tables, expected)
@@ -88,7 +91,7 @@ class MigrationIntegrationTests(unittest.TestCase):
                 FROM schema_migrations
             """).fetchone()[0]
 
-        self.assertEqual(count, 3)
+        self.assertEqual(count, 4)
 
     def test_legacy_data_preservation(self):
 
@@ -125,7 +128,7 @@ class MigrationIntegrationTests(unittest.TestCase):
 
         self.assertEqual(
             get_schema_version(self.path),
-            3
+            4
         )
 
         with closing(sqlite3.connect(self.path)) as connection, connection:
@@ -200,10 +203,23 @@ class MigrationIntegrationTests(unittest.TestCase):
             )
         )
 
-        self.assertEqual(
-            run_migrations(self.path),
-            [3]
-        )
+        version_three_migrations = {
+            version: migration
+            for version, migration
+            in migration_manager.MIGRATIONS.items()
+            if version <= 3
+        }
+
+        with patch.object(
+            migration_manager,
+            "MIGRATIONS",
+            version_three_migrations
+        ):
+
+            self.assertEqual(
+                run_migrations(self.path),
+                [3]
+            )
 
         self.assertEqual(
             get_schema_version(self.path),
@@ -220,12 +236,140 @@ class MigrationIntegrationTests(unittest.TestCase):
             original_metrics
         )
 
-        self.assertEqual(
-            run_migrations(self.path),
-            []
-        )
+        with patch.object(
+            migration_manager,
+            "MIGRATIONS",
+            version_three_migrations
+        ):
+
+            self.assertEqual(
+                run_migrations(self.path),
+                []
+            )
 
         with closing(sqlite3.connect(self.path)) as connection:
+
+            self.assertEqual(
+                connection.execute(
+                    "PRAGMA integrity_check"
+                ).fetchone()[0],
+                "ok"
+            )
+
+            self.assertEqual(
+                connection.execute(
+                    "PRAGMA foreign_key_check"
+                ).fetchall(),
+                []
+            )
+
+    def test_version_three_to_four_preservation(self):
+
+        from datetime import timedelta
+
+        from database import migration_manager
+        from database import monitoring_repository
+
+        from core.time_utils import (
+            normalize_timestamp,
+            format_timestamp
+        )
+
+        legacy_migrations = {
+            version: migration
+            for version, migration
+            in migration_manager.MIGRATIONS.items()
+            if version <= 3
+        }
+
+        with patch.object(
+            migration_manager,
+            "MIGRATIONS",
+            legacy_migrations
+        ):
+
+            initialize_database()
+
+        self.assertEqual(
+            get_schema_version(self.path), 3
+        )
+
+        run_id = monitoring_repository.start_run(
+            "migration-test"
+        )
+
+        run = monitoring_repository.get_run(run_id)
+
+        start = normalize_timestamp(run["started_at"])
+
+        monitoring_repository.record_metric(
+            run_id,
+            format_timestamp(start),
+            format_timestamp(
+                start + timedelta(seconds=5)
+            ),
+            100,
+            22000
+        )
+
+        monitoring_repository.finish_run(run_id)
+
+        tables = (
+            "monitoring_sessions",
+            "protocol_statistics",
+            "security_alerts",
+            "monitoring_runs",
+            "traffic_metrics",
+            "live_security_alerts"
+        )
+
+        def read_records():
+
+            with closing(
+                sqlite3.connect(self.path)
+            ) as connection:
+
+                return {
+                    table: connection.execute(
+                        f"SELECT * FROM {table} ORDER BY rowid"
+                    ).fetchall()
+                    for table in tables
+                }
+
+        original = read_records()
+
+        self.assertEqual(
+            run_migrations(self.path), [4]
+        )
+
+        self.assertEqual(
+            get_schema_version(self.path), 4
+        )
+
+        self.assertEqual(
+            read_records(), original
+        )
+
+        self.assertEqual(
+            run_migrations(self.path), []
+        )
+
+        with closing(
+            sqlite3.connect(self.path)
+        ) as connection:
+
+            for table in (
+                "topology_windows",
+                "network_endpoints",
+                "network_connections"
+            ):
+
+                self.assertEqual(
+                    connection.execute(
+                        f"SELECT COUNT(*) FROM {table}"
+                    ).fetchone()[0],
+                    0
+                )
 
             self.assertEqual(
                 connection.execute(

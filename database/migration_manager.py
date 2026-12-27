@@ -14,6 +14,7 @@ DATABASE_PATH = PROJECT_ROOT / "database" / "netsentry.db"
 
 from database.schema import MONITORING_SCHEMA
 from database.live_alert_schema import LIVE_ALERT_SCHEMA
+from database.topology_schema import TOPOLOGY_SCHEMA
 
 
 MIGRATIONS = {
@@ -29,6 +30,10 @@ MIGRATIONS = {
     3: (
         "Persistent live security alerts",
         LIVE_ALERT_SCHEMA
+    ),
+    4: (
+        "Persistent network topology",
+        TOPOLOGY_SCHEMA
     )
 }
 
