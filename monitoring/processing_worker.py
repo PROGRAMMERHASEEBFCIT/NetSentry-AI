@@ -3,7 +3,7 @@
 import math
 
 from queue import Queue, Empty, Full
-from threading import Thread, Lock, Event
+from threading import Thread, Lock, Event, current_thread
 
 from monitoring.processing_job import ProcessingJob
 from monitoring.traffic_collector import TrafficCollector
@@ -62,7 +62,15 @@ class ProcessingWorker:
                 daemon=False
             )
 
-            self._thread.start()
+            try:
+
+                self._thread.start()
+
+            except Exception:
+
+                self._thread = None
+
+                raise
 
     def submit(self, job):
 
@@ -166,8 +174,15 @@ class ProcessingWorker:
 
         with self._lock:
 
-            self._closing.set()
             thread = self._thread
+
+            if thread is current_thread():
+
+                raise RuntimeError(
+                    "Worker cannot join its own thread."
+                )
+
+            self._closing.set()
 
         if thread is None:
             return True

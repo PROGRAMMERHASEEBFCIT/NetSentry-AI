@@ -1,14 +1,38 @@
-"""Extract aggregate traffic measurements from capture files."""
+"""Extract resource-controlled traffic measurements."""
 
 import shutil
-import subprocess
 
 from pathlib import Path
+
+from core.resource_limits import (
+    ResourceLimits,
+    DEFAULT_RESOURCE_LIMITS
+)
+
+from core.resource_errors import ResourceLimitExceeded
+
+from monitoring.bounded_subprocess import (
+    BoundedSubprocessReader
+)
 
 from monitoring.traffic_metrics import TrafficMetrics
 
 
 class TrafficCollector:
+
+    def __init__(self, limits=None):
+
+        if limits is None:
+
+            limits = DEFAULT_RESOURCE_LIMITS
+
+        if not isinstance(limits, ResourceLimits):
+
+            raise TypeError("Invalid resource limits.")
+
+        self.limits = limits
+
+        self._reader = BoundedSubprocessReader(limits)
 
     @staticmethod
     def _validate_capture_file(capture_path):
@@ -59,7 +83,6 @@ class TrafficCollector:
             capture_path
         )
 
-        # Validate the supplied duration before analysis.
         TrafficMetrics(0, 0, duration_seconds)
 
         executable = self._find_tshark()
@@ -75,41 +98,39 @@ class TrafficCollector:
             "frame.len"
         ]
 
-        result = subprocess.run(
-            command,
-            capture_output=True,
-            text=True,
-            timeout=30,
-            shell=False
-        )
-
-        if result.returncode != 0:
-
-            raise RuntimeError(
-                "TShark analysis failed: "
-                + result.stderr.strip()[:500]
-            )
-
         packet_count = 0
+
         byte_count = 0
 
-        for line in result.stdout.splitlines():
+        with self._reader.open_lines(command) as lines:
 
-            value = line.strip()
+            for line in lines:
 
-            if not value:
-                continue
+                value = line.strip()
 
-            frame_length = int(value)
+                if not value:
 
-            if frame_length < 0:
+                    continue
 
-                raise ValueError(
-                    "Invalid frame length."
-                )
+                frame_length = int(value)
 
-            packet_count += 1
-            byte_count += frame_length
+                if frame_length < 0:
+
+                    raise ValueError(
+                        "Invalid frame length."
+                    )
+
+                packet_count += 1
+
+                if packet_count > self.limits.max_packets:
+
+                    raise ResourceLimitExceeded(
+                        "packet_count",
+                        self.limits.max_packets,
+                        packet_count
+                    )
+
+                byte_count += frame_length
 
         return TrafficMetrics(
             packet_count=packet_count,

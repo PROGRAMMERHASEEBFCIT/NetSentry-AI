@@ -1,6 +1,7 @@
 """Structured security features for continuous monitoring."""
 
 from dataclasses import dataclass
+from ipaddress import ip_address
 
 from monitoring.traffic_metrics import TrafficMetrics
 
@@ -77,6 +78,129 @@ class SecurityFeatures:
 
         if self.unique_destinations > self.metrics.packet_count:
             raise ValueError("Invalid destination count.")
+
+        self._validate_syn_features()
+
+    @staticmethod
+    def _validate_address(address):
+
+        if not isinstance(address, str) or not address:
+
+            raise ValueError("Invalid SYN endpoint.")
+
+        normalized = str(ip_address(address))
+
+        if normalized != address:
+
+            raise ValueError(
+                "SYN endpoint must be normalized."
+            )
+
+    def _validate_syn_features(self):
+
+        if type(self.syn_by_source) is not tuple:
+
+            raise TypeError(
+                "SYN source records must be a tuple."
+            )
+
+        if type(self.syn_ports_by_pair) is not tuple:
+
+            raise TypeError(
+                "SYN pair records must be a tuple."
+            )
+
+        source_counts = {}
+
+        for entry in self.syn_by_source:
+
+            if type(entry) is not tuple or len(entry) != 2:
+
+                raise ValueError(
+                    "Invalid SYN source record."
+                )
+
+            source, count = entry
+
+            self._validate_address(source)
+
+            if type(count) is not int or count < 1:
+
+                raise ValueError(
+                    "Invalid SYN source count."
+                )
+
+            if source in source_counts:
+
+                raise ValueError(
+                    "Duplicate SYN source."
+                )
+
+            source_counts[source] = count
+
+        if sum(source_counts.values()) > self.initial_syn_packets:
+
+            raise ValueError(
+                "SYN source totals exceed initial SYN packets."
+            )
+
+        pairs = set()
+
+        total_ports = 0
+
+        ports_by_source = {}
+
+        for entry in self.syn_ports_by_pair:
+
+            if type(entry) is not tuple or len(entry) != 3:
+
+                raise ValueError(
+                    "Invalid SYN pair record."
+                )
+
+            source, destination, count = entry
+
+            self._validate_address(source)
+
+            self._validate_address(destination)
+
+            if type(count) is not int or not 1 <= count <= 65536:
+
+                raise ValueError(
+                    "Invalid distinct port count."
+                )
+
+            pair = (source, destination)
+
+            if pair in pairs:
+
+                raise ValueError(
+                    "Duplicate SYN endpoint pair."
+                )
+
+            pairs.add(pair)
+
+            total_ports += count
+
+            ports_by_source[source] = (
+                ports_by_source.get(source, 0) + count
+            )
+
+        if total_ports > self.initial_syn_packets:
+
+            raise ValueError(
+                "Distinct SYN ports exceed initial SYN packets."
+            )
+
+        for source, count in ports_by_source.items():
+
+            if source in source_counts:
+
+                if count > source_counts[source]:
+
+                    raise ValueError(
+                        "Distinct ports exceed source SYN count."
+                    )
 
     @property
     def icmp_packets_per_second(self):

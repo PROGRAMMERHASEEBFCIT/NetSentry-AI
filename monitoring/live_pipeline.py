@@ -260,75 +260,147 @@ class LiveMonitoringPipeline:
             with self._lock:
                 self._status = "stopping"
 
+            # Independently protect each cleanup stage.
+
             if self._process is not None:
 
-                if self._process.poll() is None:
+                try:
 
-                    self._process.terminate()
+                    if self._process.poll() is None:
+
+                        self._process.terminate()
+
+                        try:
+
+                            self._process.wait(timeout=5)
+
+                        except subprocess.TimeoutExpired:
+
+                            errors.append(
+                                "Capture required forced termination."
+                            )
+
+                            self._process.kill()
+                            self._process.wait(timeout=5)
+
+                except Exception as error:
+
+                    errors.append(
+                        f"Capture cleanup failed: {error}"
+                    )
 
                     try:
 
-                        self._process.wait(timeout=5)
+                        if self._process.poll() is None:
 
-                    except subprocess.TimeoutExpired:
+                            self._process.kill()
+                            self._process.wait(timeout=5)
 
-                        errors.append(
-                            "Capture required forced termination."
-                        )
-
-                        self._process.kill()
-                        self._process.wait(timeout=5)
-
-                if reader_thread is not None:
-
-                    reader_thread.join(timeout=10)
-
-                    if reader_thread.is_alive():
+                    except Exception as fallback_error:
 
                         errors.append(
-                            "Notification reader shutdown delayed."
+                            f"Forced cleanup failed: {fallback_error}"
                         )
 
-                        reader_thread.join()
+                try:
 
-                if self._process.stdout is not None:
-                    self._process.stdout.close()
+                    if (
+                        reader_thread is not None
+                        and reader_thread.ident is not None
+                    ):
+
+                        reader_thread.join(timeout=10)
+
+                        if reader_thread.is_alive():
+
+                            errors.append(
+                                "Notification reader shutdown delayed."
+                            )
+
+                            if self._process.poll() is not None:
+
+                                reader_thread.join()
+
+                except Exception as error:
+
+                    errors.append(
+                        f"Reader cleanup failed: {error}"
+                    )
+
+                try:
+
+                    if self._process.stdout is not None:
+
+                        if (
+                            reader_thread is None
+                            or not reader_thread.is_alive()
+                        ):
+
+                            self._process.stdout.close()
+
+                except Exception as error:
+
+                    errors.append(
+                        f"Capture stream cleanup failed: {error}"
+                    )
 
                 if self._process.returncode != 0:
 
                     errors.append(
-                        "Capture returned a nonzero exit code."
+                        "Capture did not exit successfully."
                     )
 
             if self._worker is not None:
 
-                if not self._worker.stop(timeout=60):
+                try:
+
+                    if not self._worker.stop(timeout=60):
+
+                        errors.append(
+                            "Processing worker shutdown delayed."
+                        )
+
+                        while not self._worker.stop(timeout=35):
+                            pass
+
+                except Exception as error:
 
                     errors.append(
-                        "Processing worker shutdown delayed."
+                        f"Worker cleanup failed: {error}"
                     )
 
-                    while not self._worker.stop(timeout=35):
-                        pass
+                try:
 
-                stats = self._worker.statistics()
+                    stats = self._worker.statistics()
 
-                if stats["failed"] or stats["rejected"]:
+                    if stats["running"]:
+
+                        errors.append(
+                            "Processing worker remains active."
+                        )
+
+                    if stats["failed"] or stats["rejected"]:
+
+                        errors.append(
+                            "One or more processing jobs failed."
+                        )
+
+                    if stats["submitted"] != stats["processed"]:
+
+                        errors.append(
+                            "Incomplete processing detected."
+                        )
+
+                    if stats["processed"] == 0:
+
+                        errors.append(
+                            "No measurements were processed."
+                        )
+
+                except Exception as error:
 
                     errors.append(
-                        "One or more processing jobs failed."
-                    )
-
-                if stats["submitted"] != stats["processed"]:
-
-                    errors.append(
-                        "Incomplete processing detected."
-                    )
-
-                if stats["processed"] == 0:
-
-                    errors.append(
-                        "No measurements were processed."
+                        f"Worker verification failed: {error}"
                     )
 
             errors.extend(reader_errors)

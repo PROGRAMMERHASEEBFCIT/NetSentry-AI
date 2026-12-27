@@ -1,7 +1,18 @@
 """Extract traffic and security features from capture files."""
 
 import csv
-import subprocess
+from functools import lru_cache
+
+from core.resource_limits import (
+    ResourceLimits,
+    DEFAULT_RESOURCE_LIMITS
+)
+
+from core.resource_errors import ResourceLimitExceeded
+
+from monitoring.bounded_subprocess import (
+    BoundedSubprocessReader
+)
 
 from collections import Counter, defaultdict
 from ipaddress import ip_address
@@ -13,6 +24,29 @@ from intelligence.security_features import SecurityFeatures
 
 
 class FeatureExtractor:
+
+    def __init__(self, limits=None):
+
+        if limits is None:
+            limits = DEFAULT_RESOURCE_LIMITS
+
+        if not isinstance(limits, ResourceLimits):
+            raise TypeError("Invalid resource limits.")
+
+        self.limits = limits
+
+        self._reader = BoundedSubprocessReader(limits)
+
+    @staticmethod
+    def _enforce_limit(resource, observed, limit):
+
+        if observed > limit:
+
+            raise ResourceLimitExceeded(
+                resource,
+                limit,
+                observed
+            )
 
     FIELDS = (
         "frame.len",
@@ -79,29 +113,63 @@ class FeatureExtractor:
 
             command.extend(["-e", field])
 
-        result = subprocess.run(
-            command,
-            capture_output=True,
-            text=True,
-            timeout=30,
-            shell=False
-        )
+        with self._reader.open_lines(command) as lines:
 
-        if result.returncode != 0:
-
-            raise RuntimeError(
-                "Security feature extraction failed: "
-                + result.stderr.strip()[:300]
+            return self.parse_lines(
+                lines,
+                duration_seconds
             )
-
-        return self.parse_output(
-            result.stdout,
-            duration_seconds
-        )
 
     def parse_output(self, output, duration_seconds):
 
+        if not isinstance(output, str):
+
+            raise TypeError("Packet output must be a string.")
+
+        return self.parse_lines(
+            StringIO(output),
+            duration_seconds
+        )
+
+    def _bounded_lines(self, lines):
+
+        output_bytes = 0
+
+        for line in lines:
+
+            if not isinstance(line, str):
+
+                raise TypeError("Packet line must be a string.")
+
+            line_bytes = len(
+                line.rstrip("\\r\\n").encode("utf-8")
+            )
+
+            self._enforce_limit(
+                "subprocess_line_bytes",
+                line_bytes,
+                self.limits.max_line_bytes
+            )
+
+            output_bytes += len(line.encode("utf-8"))
+
+            self._enforce_limit(
+                "subprocess_output_bytes",
+                output_bytes,
+                self.limits.max_output_bytes
+            )
+
+            yield line
+
+    def parse_lines(self, lines, duration_seconds):
+
         TrafficMetrics(0, 0, duration_seconds)
+
+        normalize = lru_cache(
+            maxsize=self.limits.address_cache_capacity
+        )(self.normalize_address)
+
+        syn_port_entries = 0
 
         packet_count = 0
         byte_count = 0
@@ -118,7 +186,7 @@ class FeatureExtractor:
         initial_syn_packets = 0
 
         reader = csv.reader(
-            StringIO(output),
+            self._bounded_lines(lines),
             strict=True
         )
 
@@ -153,6 +221,13 @@ class FeatureExtractor:
                 raise ValueError("Invalid frame length.")
 
             packet_count += 1
+
+            self._enforce_limit(
+                "packet_count",
+                packet_count,
+                self.limits.max_packets
+            )
+
             byte_count += length
 
             source = ""
@@ -162,11 +237,11 @@ class FeatureExtractor:
 
                 ip_versions["ipv4"] += 1
 
-                source = self.normalize_address(
+                source = normalize(
                     ipv4_source, 4
                 )
 
-                destination = self.normalize_address(
+                destination = normalize(
                     ipv4_destination, 4
                 )
 
@@ -174,11 +249,11 @@ class FeatureExtractor:
 
                 ip_versions["ipv6"] += 1
 
-                source = self.normalize_address(
+                source = normalize(
                     ipv6_source, 6
                 )
 
-                destination = self.normalize_address(
+                destination = normalize(
                     ipv6_destination, 6
                 )
 
@@ -186,10 +261,24 @@ class FeatureExtractor:
 
                 ip_versions["non_ip"] += 1
 
-            if source:
+            if source and source not in sources:
+
+                self._enforce_limit(
+                    "unique_sources",
+                    len(sources) + 1,
+                    self.limits.max_unique_sources
+                )
+
                 sources.add(source)
 
-            if destination:
+            if destination and destination not in destinations:
+
+                self._enforce_limit(
+                    "unique_destinations",
+                    len(destinations) + 1,
+                    self.limits.max_unique_destinations
+                )
+
                 destinations.add(destination)
 
             # Prioritize ICMP to reduce classification of
@@ -228,7 +317,27 @@ class FeatureExtractor:
 
                         pair = (source, destination)
 
-                        syn_ports_by_pair[pair].add(port)
+                        if pair not in syn_ports_by_pair:
+
+                            self._enforce_limit(
+                                "syn_pairs",
+                                len(syn_ports_by_pair) + 1,
+                                self.limits.max_syn_pairs
+                            )
+
+                        ports = syn_ports_by_pair[pair]
+
+                        if port not in ports:
+
+                            self._enforce_limit(
+                                "syn_port_entries",
+                                syn_port_entries + 1,
+                                self.limits.max_syn_port_entries
+                            )
+
+                            ports.add(port)
+
+                            syn_port_entries += 1
 
             elif udp_port:
 

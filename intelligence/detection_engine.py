@@ -2,6 +2,13 @@
 
 from core.events import EventSeverity
 
+from core.resource_limits import (
+    ResourceLimits,
+    DEFAULT_RESOURCE_LIMITS
+)
+
+from core.resource_errors import ResourceLimitExceeded
+
 from intelligence.detection_config import DetectionConfig
 from intelligence.security_features import SecurityFeatures
 from intelligence.security_alert import SecurityAlert
@@ -9,7 +16,15 @@ from intelligence.security_alert import SecurityAlert
 
 class DetectionEngine:
 
-    def __init__(self, config=None):
+    def __init__(self, config=None, limits=None):
+
+        if limits is None:
+            limits = DEFAULT_RESOURCE_LIMITS
+
+        if not isinstance(limits, ResourceLimits):
+            raise TypeError("Invalid resource limits.")
+
+        self.limits = limits
 
         self.config = (
             config
@@ -24,6 +39,18 @@ class DetectionEngine:
 
             raise TypeError(
                 "Invalid detection configuration."
+            )
+
+    def _check_alert_capacity(self, alerts):
+
+        observed = len(alerts) + 1
+
+        if observed > self.limits.max_alerts_per_window:
+
+            raise ResourceLimitExceeded(
+                "alerts_per_window",
+                self.limits.max_alerts_per_window,
+                observed
             )
 
     def evaluate(self, features):
@@ -54,6 +81,8 @@ class DetectionEngine:
             and packet_rate >= self.config.high_packet_rate
         ):
 
+            self._check_alert_capacity(alerts)
+
             alerts.append(
                 SecurityAlert(
                     rule_id="NS-001",
@@ -80,6 +109,8 @@ class DetectionEngine:
             and bandwidth >= self.config.high_bandwidth_mbps
         ):
 
+            self._check_alert_capacity(alerts)
+
             alerts.append(
                 SecurityAlert(
                     rule_id="NS-002",
@@ -105,6 +136,8 @@ class DetectionEngine:
         ):
 
             if count >= self.config.port_scan_threshold:
+
+                self._check_alert_capacity(alerts)
 
                 alerts.append(
                     SecurityAlert(
@@ -135,6 +168,8 @@ class DetectionEngine:
             and icmp_rate >= self.config.high_icmp_rate
         ):
 
+            self._check_alert_capacity(alerts)
+
             alerts.append(
                 SecurityAlert(
                     rule_id="NS-004",
@@ -161,6 +196,8 @@ class DetectionEngine:
                 syn_rate = count / duration
 
                 if syn_rate >= self.config.high_syn_rate:
+
+                    self._check_alert_capacity(alerts)
 
                     alerts.append(
                         SecurityAlert(

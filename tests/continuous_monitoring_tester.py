@@ -1,6 +1,7 @@
 """Regression tests for continuous monitoring components."""
 
 import unittest
+from contextlib import contextmanager
 import subprocess
 
 from pathlib import Path
@@ -271,20 +272,31 @@ class TrafficCollectorTests(unittest.TestCase):
         self.collector = TrafficCollector()
 
     def analyze_mock_output(self, output, return_code=0):
-        result = subprocess.CompletedProcess(
-            args=[],
-            returncode=return_code,
-            stdout=output,
-            stderr="Synthetic error" if return_code else ""
-        )
+
+        @contextmanager
+        def mock_open_lines(command):
+
+            def generate_lines():
+
+                yield from output.splitlines()
+
+                if return_code:
+
+                    raise RuntimeError(
+                        f"Subprocess failed with code "
+                        f"{return_code}: Synthetic error"
+                    )
+
+            yield generate_lines()
 
         with patch.object(
             self.collector,
             "_find_tshark",
             return_value="/usr/bin/tshark"
-        ), patch(
-            "monitoring.traffic_collector.subprocess.run",
-            return_value=result
+        ), patch.object(
+            self.collector._reader,
+            "open_lines",
+            side_effect=mock_open_lines
         ):
             return self.collector.analyze(self.path, 5)
 
