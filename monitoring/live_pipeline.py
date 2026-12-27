@@ -16,12 +16,18 @@ from monitoring.capture_controller import ContinuousCaptureController
 from monitoring.measurement_window import MeasurementWindowClock
 from monitoring.processing_worker import ProcessingWorker
 from monitoring.notification_reader import CaptureNotificationReader
-from monitoring.result_handler import PersistentResultHandler
+from monitoring.security_result_handler import SecurityResultHandler
+from intelligence.feature_extractor import FeatureExtractor
+from intelligence.detection_config import DetectionConfig
 
 
 class LiveMonitoringPipeline:
 
-    def __init__(self, event_queue=None):
+    def __init__(
+        self,
+        event_queue=None,
+        detection_config=None
+    ):
 
         self._events = (
             event_queue
@@ -31,6 +37,14 @@ class LiveMonitoringPipeline:
 
         if not isinstance(self._events, BoundedEventQueue):
             raise TypeError("Invalid event queue.")
+
+        if detection_config is not None and not isinstance(
+            detection_config,
+            DetectionConfig
+        ):
+            raise TypeError("Invalid detection configuration.")
+
+        self._detection_config = detection_config
 
         self._stop_requested = Event()
         self._lock = Lock()
@@ -117,14 +131,16 @@ class LiveMonitoringPipeline:
 
             run = repository.get_run(self._run_id)
 
-            self._handler = PersistentResultHandler(
+            self._handler = SecurityResultHandler(
                 self._run_id,
-                self._events
+                self._events,
+                detection_config=self._detection_config
             )
 
             self._worker = ProcessingWorker(
                 on_result=self._handler,
-                capacity=32
+                capacity=32,
+                collector=FeatureExtractor()
             )
 
             clock = MeasurementWindowClock(

@@ -2,6 +2,8 @@
 
 from time import monotonic
 
+from core.events import EventType
+
 from PySide6.QtCore import QTimer, Signal
 
 from PySide6.QtWidgets import (
@@ -24,6 +26,7 @@ from frontend.workers.monitoring_worker import MonitoringWorker
 from frontend.models.monitoring_history import MonitoringHistory
 from frontend.widgets.live_traffic_chart import LiveTrafficChart
 from frontend.widgets.stat_card import StatCard
+from frontend.widgets.live_security_panel import LiveSecurityPanel
 
 
 class LiveMonitoringPage(QWidget):
@@ -106,13 +109,25 @@ class LiveMonitoringPage(QWidget):
 
         controls.addWidget(self.interface_selector)
 
-        self.refresh_button = QPushButton("Refresh")
+        self.refresh_button = QPushButton("Refresh Interfaces")
 
         self.refresh_button.clicked.connect(
             self.refresh_interfaces
         )
 
         controls.addWidget(self.refresh_button)
+
+        self.clear_button = QPushButton("Clear Dashboard")
+
+        self.clear_button.setToolTip(
+            "Clear displayed results without deleting stored data."
+        )
+
+        self.clear_button.clicked.connect(
+            self.clear_dashboard
+        )
+
+        controls.addWidget(self.clear_button)
 
         controls.addStretch()
 
@@ -187,6 +202,10 @@ class LiveMonitoringPage(QWidget):
         layout.addWidget(self.packet_chart)
         layout.addWidget(self.bandwidth_chart)
 
+        self.security_panel = LiveSecurityPanel()
+
+        layout.addWidget(self.security_panel)
+
         self.processing_label = QLabel(
             "Processed: 0 | Pending: 0 | Failed: 0"
         )
@@ -249,6 +268,8 @@ class LiveMonitoringPage(QWidget):
 
         self.refresh_button.setEnabled(not active)
 
+        self.clear_button.setEnabled(not active)
+
     def refresh_interfaces(self):
 
         if self.is_active():
@@ -300,6 +321,13 @@ class LiveMonitoringPage(QWidget):
 
         self.history.clear()
 
+        self.security_panel.clear()
+
+        self.security_panel.update_statistics(
+            {},
+            "starting"
+        )
+
         self.packet_chart.clear()
         self.bandwidth_chart.clear()
 
@@ -316,6 +344,25 @@ class LiveMonitoringPage(QWidget):
 
         self.stop_requested = False
         self.last_error = None
+
+    def clear_dashboard(self):
+
+        if self.is_active():
+            return
+
+        self.reset_dashboard()
+
+        self.started_at = None
+
+        self.state_card.set_value("IDLE")
+
+        self.security_panel.clear()
+
+        self.status_label.setText(
+            "Dashboard cleared. Historical records preserved."
+        )
+
+        self.update_controls()
 
     def start_monitoring(self):
 
@@ -417,7 +464,11 @@ class LiveMonitoringPage(QWidget):
 
             for event in events:
 
-                if self.history.append_event(event):
+                if event.event_type == EventType.SECURITY_ALERT:
+
+                    self.security_panel.append_event(event)
+
+                elif self.history.append_event(event):
 
                     changed = True
 
@@ -488,6 +539,11 @@ class LiveMonitoringPage(QWidget):
                 status = "starting"
 
             self.state_card.set_value(status.upper())
+
+            self.security_panel.update_statistics(
+                persistence.get("security") or {},
+                status
+            )
 
             self.processing_label.setText(
                 f"Processed: {processing.get('processed', 0)} | "
