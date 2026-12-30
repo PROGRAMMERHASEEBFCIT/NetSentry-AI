@@ -21,6 +21,14 @@ class TopologyGraphWidget(QWidget):
 
     endpoint_selected = Signal(str)
 
+    SECURITY_COLORS = {
+        "informational": "#60A5FA",
+        "low": "#FACC15",
+        "medium": "#FB923C",
+        "high": "#EF4444",
+        "critical": "#E879F9"
+    }
+
     SCOPE_COLORS = {
         "private": "#22C55E",
         "global": "#38BDF8",
@@ -39,6 +47,7 @@ class TopologyGraphWidget(QWidget):
         self._graph = None
         self._positions = {}
         self._edge_items = []
+        self._security_endpoints = {}
         self._selected = None
 
         layout = QVBoxLayout(self)
@@ -66,11 +75,27 @@ class TopologyGraphWidget(QWidget):
             pg.ViewBox.PanMode
         )
 
+        from topology.endpoint_tooltip import EndpointTooltipBuilder
+
+        self._tooltip_builder = EndpointTooltipBuilder()
+
         self.scatter = pg.ScatterPlotItem(
             pxMode=True,
             hoverable=True,
+            tip=self._build_hover_tooltip,
             hoverPen=pg.mkPen("#FFFFFF", width=2)
         )
+
+        self.plot.setStyleSheet("""
+            QToolTip {
+                background-color: #111827;
+                color: #E2E8F0;
+                border: 1px solid #0891B2;
+                border-radius: 6px;
+                padding: 10px;
+                font-size: 12px;
+            }
+        """)
 
         self.scatter.setZValue(10)
 
@@ -111,6 +136,7 @@ class TopologyGraphWidget(QWidget):
         self._edge_items.clear()
 
         self.scatter.clear()
+        self._security_endpoints = {}
 
         self._graph = None
         self._positions = {}
@@ -324,6 +350,39 @@ class TopologyGraphWidget(QWidget):
 
         return path
 
+    def set_security_overlay(self, overlay):
+
+        self._security_endpoints = {}
+
+        if self._graph is None:
+            return
+
+        self._security_endpoints = {
+            address: record
+            for address, record in overlay.items()
+            if address in self._graph
+        }
+
+        self._draw_endpoints()
+
+    def _endpoint_pen(self, address, selected):
+
+        if selected:
+            return pg.mkPen("#67E8F9", width=3)
+
+        record = self._security_endpoints.get(address)
+
+        if record:
+
+            color = self.SECURITY_COLORS.get(
+                record["highest_severity"]
+            )
+
+            if color:
+                return pg.mkPen(color, width=3)
+
+        return pg.mkPen("#1E293B", width=1)
+
     def _draw_endpoints(self):
 
         maximum = max(
@@ -379,13 +438,49 @@ class TopologyGraphWidget(QWidget):
                 "data": address,
                 "size": size,
                 "brush": pg.mkBrush(brush_color),
-                "pen": pg.mkPen(
-                    "#67E8F9" if selected else "#1E293B",
-                    width=3 if selected else 1
+                "pen": self._endpoint_pen(
+                    address, selected
                 )
             })
 
         self.scatter.setData(spots)
+
+    def _build_hover_tooltip(self, x, y, data):
+
+        """Return intelligence for the currently hovered endpoint."""
+
+        if self._graph is None:
+            return ""
+
+        if not isinstance(data, str):
+            return ""
+
+        if data not in self._graph:
+            return ""
+
+        try:
+
+            tooltip = self._tooltip_builder.build(
+                self._graph,
+                data
+            )
+
+            record = self._security_endpoints.get(data)
+
+            if record:
+
+                tooltip += (
+                    "\n\nSECURITY EVIDENCE"
+                    f"\nAssociated alerts: {record['alert_count']}"
+                    f"\nHighest severity: "
+                    f"{record['highest_severity'].title()}"
+                )
+
+            return tooltip
+
+        except (KeyError, TypeError, ValueError):
+
+            return f"Endpoint: {data}"
 
     def _on_node_clicked(self, scatter, points, event):
 
@@ -432,18 +527,48 @@ class TopologyGraphWidget(QWidget):
         self._draw_endpoints()
 
     def reset_view(self):
+        """Fit the viewport using actual endpoint coordinates."""
 
         if not self._positions:
 
             self.plot.setRange(
                 xRange=(-1, 1),
                 yRange=(-1, 1),
-                padding=0.1
+                padding=0,
+                disableAutoRange=True
             )
 
             return
 
-        self.plot.autoRange(padding=0.25)
+        xs = [position[0] for position in self._positions.values()]
+        ys = [position[1] for position in self._positions.values()]
+
+        min_x, max_x = min(xs), max(xs)
+        min_y, max_y = min(ys), max(ys)
+
+        center_x = (min_x + max_x) / 2
+        center_y = (min_y + max_y) / 2
+
+        span_x = max(max_x - min_x, 0.5)
+        span_y = max(max_y - min_y, 0.5)
+
+        margin = 1.25
+
+        half_width = span_x * margin / 2
+        half_height = span_y * margin / 2
+
+        self.plot.setRange(
+            xRange=(
+                center_x - half_width,
+                center_x + half_width
+            ),
+            yRange=(
+                center_y - half_height,
+                center_y + half_height
+            ),
+            padding=0,
+            disableAutoRange=True
+        )
 
     def statistics(self):
 

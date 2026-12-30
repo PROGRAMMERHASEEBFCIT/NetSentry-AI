@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QPushButton,
     QComboBox,
+    QLineEdit,
     QVBoxLayout,
     QHBoxLayout,
     QGridLayout,
@@ -17,11 +18,20 @@ from PySide6.QtWidgets import (
 )
 
 from database.monitoring_repository import get_completed_runs
+from database.alert_repository import (
+    get_recent_alerts,
+    get_alert_statistics
+)
+from topology.security_overlay import SecurityOverlayEngine
 
 from topology.graph_builder import TopologyGraphBuilder
 from topology.graph_layout import TopologyGraphLayout
+from topology.endpoint_search import EndpointSearchEngine
+from topology.graph_filter import TopologyGraphFilter
 
 from frontend.widgets.topology_graph import TopologyGraphWidget
+from frontend.widgets.communication_table import CommunicationTable
+from PySide6.QtWidgets import QTabWidget
 
 
 TOPOLOGY_STYLE = """
@@ -188,6 +198,12 @@ class NetworkTopologyPage(QWidget):
 
         self._graph = None
 
+        self._security_engine = SecurityOverlayEngine()
+        self._security_alerts = []
+        self._security_total = 0
+        self._security_available = False
+        self._security_overlay = {}
+
         self._builder = TopologyGraphBuilder()
         self._layout_engine = TopologyGraphLayout()
 
@@ -330,7 +346,85 @@ class NetworkTopologyPage(QWidget):
 
         splitter.setSizes([760, 300])
 
-        layout.addWidget(splitter, 1)
+        self.investigation_tabs = QTabWidget()
+
+        self.investigation_tabs.setAccessibleName(
+            "Network investigation workspace"
+        )
+
+        self.investigation_tabs.setDocumentMode(True)
+
+        self.investigation_tabs.setStyleSheet("""
+            QTabWidget::pane {
+                border: 1px solid #263449;
+                background-color: #0B1120;
+                border-radius: 6px;
+            }
+
+            QTabBar::tab {
+                background-color: #111827;
+                color: #94A3B8;
+                padding: 12px 20px;
+                border: 1px solid #263449;
+                font-weight: bold;
+            }
+
+            QTabBar::tab:selected {
+                background-color: #164E63;
+                color: #67E8F9;
+                border-bottom: 2px solid #22D3EE;
+            }
+
+            QTabBar::tab:hover {
+                color: #E2E8F0;
+                background-color: #1E293B;
+            }
+        """)
+
+        self.investigation_tabs.addTab(
+            splitter,
+            "Network Map"
+        )
+
+        layout.addWidget(self.investigation_tabs, 1)
+
+        self.communication_table = CommunicationTable()
+
+        self.communication_table.endpoint_requested.connect(
+            self.graph_widget.select_endpoint
+        )
+
+        self.investigation_tabs.addTab(
+            self.communication_table,
+            "Communication Intelligence"
+        )
+
+        self.communication_table.endpoint_requested.connect(
+            lambda _: self.investigation_tabs.setCurrentIndex(0)
+        )
+
+        self.security_summary = self.muted_label(
+            "Security evidence: no session loaded."
+        )
+
+        self.security_summary.setWordWrap(True)
+
+        self.security_summary.setStyleSheet("""
+            QLabel {
+                background-color: #111827;
+                color: #CBD5E1;
+                border: 1px solid #263449;
+                border-left: 3px solid #22D3EE;
+                border-radius: 5px;
+                padding: 10px;
+                font-size: 12px;
+            }
+        """)
+
+        layout.insertWidget(
+            layout.indexOf(self.investigation_tabs),
+            self.security_summary
+        )
 
         # Coverage and privacy information
 
@@ -363,6 +457,131 @@ class NetworkTopologyPage(QWidget):
         layout.addWidget(self.section_label(
             "NETWORK COMMUNICATION MAP"
         ))
+
+        self._original_graph = None
+        self._original_positions = {}
+        self._filter_engine = TopologyGraphFilter()
+
+        filter_row = QHBoxLayout()
+
+        self.ip_version_filter = QComboBox()
+        self.ip_version_filter.setAccessibleName(
+            "Filter by IP version"
+        )
+
+        self.ip_version_filter.addItem("All versions", None)
+        self.ip_version_filter.addItem("IPv4", 4)
+        self.ip_version_filter.addItem("IPv6", 6)
+
+        self.scope_filter = QComboBox()
+        self.scope_filter.setAccessibleName(
+            "Filter by address scope"
+        )
+
+        self.scope_filter.addItem("All scopes", None)
+
+        for scope in TopologyGraphWidget.SCOPE_COLORS:
+
+            self.scope_filter.addItem(
+                scope.replace("_", " ").title(),
+                scope
+            )
+
+        self.reset_filters_button = QPushButton("Reset filters")
+
+        filter_row.addWidget(QLabel("IP version"))
+        filter_row.addWidget(self.ip_version_filter, 1)
+        filter_row.addWidget(QLabel("Address scope"))
+        filter_row.addWidget(self.scope_filter, 1)
+        filter_row.addWidget(self.reset_filters_button)
+
+        layout.addLayout(filter_row)
+
+        self.filter_status = self.muted_label(
+            "Showing all loaded endpoints."
+        )
+
+        self.filter_status.setWordWrap(True)
+
+        layout.addWidget(self.filter_status)
+
+        self.ip_version_filter.currentIndexChanged.connect(
+            self.apply_graph_filters
+        )
+
+        self.scope_filter.currentIndexChanged.connect(
+            self.apply_graph_filters
+        )
+
+        self.reset_filters_button.clicked.connect(
+            self.reset_graph_filters
+        )
+
+        self._search_engine = EndpointSearchEngine()
+
+        search_row = QHBoxLayout()
+
+        self.endpoint_search = QLineEdit()
+        self.endpoint_search.setPlaceholderText(
+            "Search IPv4 or IPv6 address..."
+        )
+        self.endpoint_search.setAccessibleName(
+            "Search displayed endpoints"
+        )
+        self.endpoint_search.setMaxLength(64)
+        self.endpoint_search.setClearButtonEnabled(True)
+
+        self.endpoint_search.setStyleSheet("""
+            QLineEdit {
+                background-color: #0B1120;
+                color: #E2E8F0;
+                border: 1px solid #334155;
+                border-radius: 6px;
+                padding: 8px;
+            }
+
+            QLineEdit:focus {
+                border: 1px solid #22D3EE;
+            }
+        """)
+
+        self.search_results = QComboBox()
+        self.search_results.setAccessibleName(
+            "Matching network endpoints"
+        )
+        self.search_results.setMinimumWidth(140)
+        self.search_results.setEnabled(False)
+
+        self.locate_button = QPushButton("Locate")
+        self.locate_button.setEnabled(False)
+
+        search_row.addWidget(self.endpoint_search, 2)
+        search_row.addWidget(self.search_results, 2)
+        search_row.addWidget(self.locate_button)
+
+        layout.addLayout(search_row)
+
+        self.search_status = self.muted_label(
+            "Search endpoints displayed in this graph."
+        )
+
+        layout.addWidget(self.search_status)
+
+        self.endpoint_search.textChanged.connect(
+            self.update_search_results
+        )
+
+        self.endpoint_search.returnPressed.connect(
+            self.locate_search_result
+        )
+
+        self.locate_button.clicked.connect(
+            self.locate_search_result
+        )
+
+        self.search_results.activated.connect(
+            self.locate_search_result
+        )
 
         controls = QHBoxLayout()
 
@@ -434,6 +653,12 @@ class NetworkTopologyPage(QWidget):
             )
 
         layout.addLayout(legend)
+
+        layout.addWidget(self.muted_label(
+            "Security outlines: Blue = Informational | "
+            "Yellow = Low | Orange = Medium | "
+            "Red = High | Magenta = Critical"
+        ))
 
         layout.addWidget(self.muted_label(
             "Node size: endpoint traffic | "
@@ -519,6 +744,20 @@ class NetworkTopologyPage(QWidget):
 
             layout.addLayout(row)
 
+        layout.addWidget(self.section_label(
+            "SECURITY EVIDENCE"
+        ))
+
+        self.endpoint_security = self.muted_label(
+            "Select an endpoint to inspect associated alerts."
+        )
+
+        self.endpoint_security.setTextFormat(
+            Qt.TextFormat.PlainText
+        )
+
+        layout.addWidget(self.endpoint_security)
+
         layout.addStretch()
 
         layout.addWidget(self.muted_label(
@@ -545,6 +784,16 @@ class NetworkTopologyPage(QWidget):
 
     def clear_inspector(self):
 
+        self.endpoint_security.setText(
+            "Select an endpoint to inspect associated alerts."
+        )
+
+        if hasattr(self, "communication_table"):
+
+            self.communication_table.set_graph(
+                self._graph
+            )
+
         self.endpoint_address.setText(
             "No endpoint selected"
         )
@@ -557,6 +806,25 @@ class NetworkTopologyPage(QWidget):
             field.setText("--")
 
     def clear_dashboard(self):
+
+        self._security_alerts = []
+        self._security_total = 0
+        self._security_available = False
+        self._security_overlay = {}
+
+        self.security_summary.setText(
+            "Security evidence: no session loaded."
+        )
+
+        if hasattr(self, "communication_table"):
+            self.communication_table.clear()
+
+        self._original_graph = None
+        self._original_positions = {}
+
+        self.reset_graph_filters()
+
+        self.reset_endpoint_search()
 
         self._graph = None
 
@@ -662,6 +930,12 @@ class NetworkTopologyPage(QWidget):
             return
 
         self._graph = graph
+        self._original_graph = graph
+        self._original_positions = dict(positions)
+
+        self.load_security_evidence(run_id)
+
+        self.communication_table.set_graph(graph)
 
         data = graph.graph
 
@@ -715,10 +989,360 @@ class NetworkTopologyPage(QWidget):
                 "Select an endpoint to investigate."
             )
 
+    def reset_graph_filters(self, *_):
+
+        for control in (
+            self.ip_version_filter,
+            self.scope_filter
+        ):
+
+            previous = control.blockSignals(True)
+
+            try:
+                control.setCurrentIndex(0)
+            finally:
+                control.blockSignals(previous)
+
+        self.filter_status.setText(
+            "Showing all loaded endpoints."
+        )
+
+        if self._original_graph is not None:
+            self.apply_graph_filters()
+
+    def apply_graph_filters(self, *_):
+
+        if self._original_graph is None:
+            return False
+
+        version = self.ip_version_filter.currentData()
+        scope = self.scope_filter.currentData()
+
+        previous_graph = self._graph
+
+        try:
+
+            graph = self._filter_engine.apply(
+                self._original_graph,
+                ip_version=version,
+                address_scope=scope
+            )
+
+            positions = {
+                address: self._original_positions[address]
+                for address in graph.nodes
+            }
+
+            self.graph_widget.set_graph(
+                graph,
+                positions
+            )
+
+        except Exception:
+
+            if previous_graph is not None:
+
+                previous_positions = {
+                    address: self._original_positions[address]
+                    for address in previous_graph.nodes
+                }
+
+                self.graph_widget.set_graph(
+                    previous_graph,
+                    previous_positions
+                )
+
+                for control, key in (
+                    (self.ip_version_filter, "filter_ip_version"),
+                    (self.scope_filter, "filter_address_scope")
+                ):
+
+                    previous = control.blockSignals(True)
+
+                    try:
+                        control.setCurrentIndex(
+                            control.findData(
+                                previous_graph.graph.get(key)
+                            )
+                        )
+                    finally:
+                        control.blockSignals(previous)
+
+            self.refresh_security_overlay()
+
+            self.clear_inspector()
+
+            self.filter_status.setText(
+                "Unable to apply filters. Reload the session."
+            )
+
+            return False
+
+        self._graph = graph
+
+        self.refresh_security_overlay()
+
+        self.clear_inspector()
+
+        self.update_search_results(
+            self.endpoint_search.text()
+        )
+
+        data = graph.graph
+
+        self.endpoint_card.update_value(
+            f"{data['total_endpoints']:,}",
+            f"{data['displayed_endpoints']:,} displayed"
+        )
+
+        self.connection_card.update_value(
+            f"{data['total_connections']:,}",
+            f"{data['displayed_connections']:,} displayed"
+        )
+
+        self.coverage_label.setText(
+            f"Window coverage: "
+            f"{data['window_coverage_percent']:.2f}% | "
+            f"Displayed mapped packets: "
+            f"{data['displayed_packet_percent']:.2f}%"
+        )
+
+        if not data["filter_active"]:
+
+            self.filter_status.setText(
+                "Showing all loaded endpoints."
+            )
+
+        elif graph.number_of_nodes() == 0:
+
+            self.filter_status.setText(
+                "No loaded endpoints match these filters."
+            )
+
+        else:
+
+            self.filter_status.setText(
+                f"Showing {graph.number_of_nodes():,} endpoints | "
+                f"{graph.number_of_edges():,} connections | "
+                f"{format_bytes(data['displayed_bytes'])} "
+                "visible connection traffic"
+            )
+
+        return True
+
+    def load_security_evidence(self, run_id):
+
+        try:
+
+            self._security_alerts = get_recent_alerts(
+                run_id,
+                limit=10000
+            )
+
+            self._security_total = get_alert_statistics(
+                run_id
+            )["total"]
+
+            self._security_available = True
+
+        except Exception:
+
+            self._security_alerts = []
+            self._security_total = 0
+            self._security_available = False
+
+        self.refresh_security_overlay()
+
+    def refresh_security_overlay(self):
+
+        self._security_overlay = {}
+
+        if self._graph is None:
+            return
+
+        if not self._security_available:
+
+            self.graph_widget.set_security_overlay({})
+
+            self.security_summary.setText(
+                "Security evidence unavailable. "
+                "Refresh the session to retry."
+            )
+
+            return
+
+        result = self._security_engine.build(
+            self._graph,
+            self._security_alerts,
+            self._graph.graph["run_id"]
+        )
+
+        self._security_overlay = result["endpoints"]
+
+        self.graph_widget.set_security_overlay(
+            self._security_overlay
+        )
+
+        text = (
+            f"Security evidence | "
+            f"{self._security_total:,} recorded alerts | "
+            f"{result['associated_endpoints']:,} "
+            "associated displayed endpoints | "
+            f"{result['unattributed_alerts']:,} "
+            "unattributed alerts | "
+            f"{result['outside_graph_alerts']:,} "
+            "alerts outside displayed graph"
+        )
+
+        if self._security_total > len(self._security_alerts):
+
+            text += (
+                " | Partial evidence: latest "
+                f"{len(self._security_alerts):,} alerts loaded"
+            )
+
+        if result["ignored_alerts"]:
+
+            text += (
+                f" | {result['ignored_alerts']:,} "
+                "unsupported alert records"
+            )
+
+        self.security_summary.setText(text)
+
+    def show_endpoint_security(self, address):
+
+        if not self._security_available:
+
+            self.endpoint_security.setText(
+                "Security evidence unavailable."
+            )
+
+            return
+
+        record = self._security_overlay.get(address)
+
+        if record is None:
+
+            self.endpoint_security.setText(
+                "No associated alerts in loaded evidence. "
+                "This does not establish endpoint safety."
+            )
+
+            return
+
+        lines = [
+            f"Associated alerts: {record['alert_count']:,}",
+            f"Highest severity: "
+            f"{record['highest_severity'].title()}",
+            ""
+        ]
+
+        for alert in record["alerts"][:5]:
+
+            lines.append(
+                f"{alert['severity'].title()} | "
+                f"{alert['title']}"
+            )
+
+        if record["alert_count"] > 5:
+
+            lines.append(
+                f"+ {record['alert_count'] - 5:,} more alerts"
+            )
+
+        self.endpoint_security.setText("\\n".join(lines))
+
+    def update_search_results(self, query):
+
+        self.search_results.clear()
+        self.search_results.setEnabled(False)
+        self.locate_button.setEnabled(False)
+
+        if not query.strip():
+
+            self.search_status.setText(
+                "Search endpoints displayed in this graph."
+            )
+
+            return
+
+        if self._graph is None:
+
+            self.search_status.setText(
+                "No network graph loaded."
+            )
+
+            return
+
+        matches = self._search_engine.search(
+            self._graph,
+            query
+        )
+
+        if not matches:
+
+            self.search_status.setText(
+                "No matching displayed endpoints."
+            )
+
+            return
+
+        for address in matches:
+
+            self.search_results.addItem(
+                address,
+                address
+            )
+
+        self.search_results.setEnabled(True)
+        self.locate_button.setEnabled(True)
+
+        self.search_status.setText(
+            f"{len(matches)} matching endpoint(s)."
+        )
+
+    def locate_search_result(self, *_):
+
+        address = self.search_results.currentData()
+
+        if not address:
+            return False
+
+        if self._graph is None or address not in self._graph:
+            return False
+
+        selected = self.graph_widget.select_endpoint(address)
+
+        if selected:
+
+            self.search_status.setText(
+                f"Selected endpoint: {address}"
+            )
+
+        return selected
+
+    def reset_endpoint_search(self):
+
+        self.endpoint_search.clear()
+        self.update_search_results("")
+
     def show_endpoint(self, address):
+
+        if (
+            self._graph is not None
+            and address in self._graph
+        ):
+
+            self.communication_table.set_graph(
+                self._graph,
+                endpoint=address
+            )
 
         if self._graph is None or address not in self._graph:
             return
+
+        self.show_endpoint_security(address)
 
         data = self._graph.nodes[address]
 

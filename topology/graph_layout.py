@@ -70,10 +70,15 @@ class TopologyGraphLayout:
 
             return {node: (0.0, 0.0)}
 
+        node_count = graph.number_of_nodes()
+
+        optimal_distance = 1.5 / math.sqrt(node_count)
+
         positions = nx.spring_layout(
             graph,
             seed=self._seed,
             iterations=self._iterations,
+            k=optimal_distance,
             weight=None,
             scale=1.0,
             method="force"
