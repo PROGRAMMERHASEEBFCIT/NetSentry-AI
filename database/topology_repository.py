@@ -528,94 +528,218 @@ def get_topology_summary(run_id):
 
     with closing(get_connection()) as connection:
 
-        row = connection.execute("""
-            SELECT
-                (
-                    SELECT COUNT(*)
+        return _get_topology_summary(connection, run_id)
+
+
+def _get_topology_summary(connection, run_id):
+
+    row = connection.execute("""
+        SELECT
+            (
+                SELECT COUNT(*)
+                FROM network_endpoints
+                WHERE run_id = ?
+            ),
+
+            (
+                SELECT COUNT(*)
+                FROM network_connections
+                WHERE run_id = ?
+            ),
+
+            COUNT(t.metric_id),
+
+            COALESCE(SUM(t.mapped_packets), 0),
+
+            COALESCE(SUM(t.mapped_bytes), 0),
+
+            COALESCE(SUM(
+                CASE WHEN t.metric_id IS NOT NULL
+                THEN m.packet_count ELSE 0 END
+            ), 0),
+
+            COALESCE(SUM(
+                CASE WHEN t.metric_id IS NOT NULL
+                THEN m.byte_count ELSE 0 END
+            ), 0),
+
+            COUNT(m.metric_id),
+
+            COALESCE(SUM(m.packet_count), 0),
+
+            COALESCE(SUM(m.byte_count), 0)
+
+        FROM traffic_metrics AS m
+
+        LEFT JOIN topology_windows AS t
+            ON t.metric_id = m.metric_id
+
+        WHERE m.run_id = ?
+    """, (run_id, run_id, run_id)).fetchone()
+
+    (
+        endpoints,
+        connections,
+        windows,
+        mapped_packets,
+        mapped_bytes,
+        captured_packets,
+        captured_bytes,
+        total_windows,
+        total_captured_packets,
+        total_captured_bytes
+    ) = row
+
+    return {
+        "run_id": run_id,
+        "endpoint_count": endpoints,
+        "connection_count": connections,
+        "processed_windows": windows,
+        "total_windows": total_windows,
+        "missing_windows": total_windows - windows,
+        "total_captured_packets": total_captured_packets,
+        "total_captured_bytes": total_captured_bytes,
+        "overall_unmapped_packets":
+            total_captured_packets - mapped_packets,
+        "overall_unmapped_bytes":
+            total_captured_bytes - mapped_bytes,
+        "window_coverage_percent": (
+            windows / total_windows * 100
+            if total_windows else 0.0
+        ),
+        "overall_packet_coverage_percent": (
+            mapped_packets / total_captured_packets * 100
+            if total_captured_packets else 0.0
+        ),
+        "mapped_packets": mapped_packets,
+        "mapped_bytes": mapped_bytes,
+        "captured_packets": captured_packets,
+        "captured_bytes": captured_bytes,
+        "unmapped_packets":
+            captured_packets - mapped_packets,
+        "unmapped_bytes":
+            captured_bytes - mapped_bytes,
+        "packet_coverage_percent": (
+            mapped_packets / captured_packets * 100
+            if captured_packets else 0.0
+        )
+    }
+
+
+def get_graph_snapshot(run_id, limits=None):
+    """Retrieve a bounded graph from one consistent read snapshot."""
+
+    validate_id(run_id, "monitoring run ID")
+
+    limits = resolve_limits(limits)
+
+    endpoint_limit = limits.max_visual_endpoints
+    connection_limit = limits.max_visual_connections
+
+    limits.check_endpoint_query(endpoint_limit)
+    limits.check_connection_query(connection_limit)
+
+    with closing(get_connection()) as connection:
+
+        connection.row_factory = sqlite3.Row
+
+        connection.execute("BEGIN")
+
+        try:
+
+            run = connection.execute("""
+                SELECT *
+                FROM monitoring_runs
+                WHERE run_id = ?
+            """, (run_id,)).fetchone()
+
+            if run is None:
+
+                raise ValueError(
+                    "Monitoring run does not exist."
+                )
+
+            if run["status"] == "running":
+
+                raise ValueError(
+                    "Select a completed monitoring run."
+                )
+
+            summary = _get_topology_summary(
+                connection,
+                run_id
+            )
+
+            endpoints = connection.execute("""
+                SELECT *
+                FROM network_endpoints
+                WHERE run_id = ?
+
+                ORDER BY
+                    (sent_bytes + received_bytes) DESC,
+                    address ASC
+
+                LIMIT ?
+            """, (
+                run_id,
+                endpoint_limit
+            )).fetchall()
+
+            connections = connection.execute("""
+                WITH selected_endpoints AS (
+                    SELECT address
                     FROM network_endpoints
                     WHERE run_id = ?
-                ),
 
-                (
-                    SELECT COUNT(*)
-                    FROM network_connections
-                    WHERE run_id = ?
-                ),
+                    ORDER BY
+                        (sent_bytes + received_bytes) DESC,
+                        address ASC
 
-                COUNT(t.metric_id),
+                    LIMIT ?
+                )
 
-                COALESCE(SUM(t.mapped_packets), 0),
+                SELECT c.*
 
-                COALESCE(SUM(t.mapped_bytes), 0),
+                FROM network_connections AS c
 
-                COALESCE(SUM(
-                    CASE WHEN t.metric_id IS NOT NULL
-                    THEN m.packet_count ELSE 0 END
-                ), 0),
+                INNER JOIN selected_endpoints AS s
+                    ON c.source = s.address
 
-                COALESCE(SUM(
-                    CASE WHEN t.metric_id IS NOT NULL
-                    THEN m.byte_count ELSE 0 END
-                ), 0),
+                INNER JOIN selected_endpoints AS d
+                    ON c.destination = d.address
 
-                COUNT(m.metric_id),
+                WHERE c.run_id = ?
 
-                COALESCE(SUM(m.packet_count), 0),
+                ORDER BY
+                    c.byte_count DESC,
+                    c.source ASC,
+                    c.destination ASC
 
-                COALESCE(SUM(m.byte_count), 0)
+                LIMIT ?
+            """, (
+                run_id,
+                endpoint_limit,
+                run_id,
+                connection_limit
+            )).fetchall()
 
-            FROM traffic_metrics AS m
+            snapshot = {
+                "run": dict(run),
+                "summary": summary,
+                "endpoints": [
+                    dict(row) for row in endpoints
+                ],
+                "connections": [
+                    dict(row) for row in connections
+                ]
+            }
 
-            LEFT JOIN topology_windows AS t
-                ON t.metric_id = m.metric_id
+            connection.commit()
 
-            WHERE m.run_id = ?
-        """, (run_id, run_id, run_id)).fetchone()
+            return snapshot
 
-        (
-            endpoints,
-            connections,
-            windows,
-            mapped_packets,
-            mapped_bytes,
-            captured_packets,
-            captured_bytes,
-            total_windows,
-            total_captured_packets,
-            total_captured_bytes
-        ) = row
+        except Exception:
 
-        return {
-            "run_id": run_id,
-            "endpoint_count": endpoints,
-            "connection_count": connections,
-            "processed_windows": windows,
-            "total_windows": total_windows,
-            "missing_windows": total_windows - windows,
-            "total_captured_packets": total_captured_packets,
-            "total_captured_bytes": total_captured_bytes,
-            "overall_unmapped_packets":
-                total_captured_packets - mapped_packets,
-            "overall_unmapped_bytes":
-                total_captured_bytes - mapped_bytes,
-            "window_coverage_percent": (
-                windows / total_windows * 100
-                if total_windows else 0.0
-            ),
-            "overall_packet_coverage_percent": (
-                mapped_packets / total_captured_packets * 100
-                if total_captured_packets else 0.0
-            ),
-            "mapped_packets": mapped_packets,
-            "mapped_bytes": mapped_bytes,
-            "captured_packets": captured_packets,
-            "captured_bytes": captured_bytes,
-            "unmapped_packets":
-                captured_packets - mapped_packets,
-            "unmapped_bytes":
-                captured_bytes - mapped_bytes,
-            "packet_coverage_percent": (
-                mapped_packets / captured_packets * 100
-                if captured_packets else 0.0
-            )
-        }
+            connection.rollback()
+
+            raise

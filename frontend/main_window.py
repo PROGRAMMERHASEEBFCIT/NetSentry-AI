@@ -31,6 +31,7 @@ from frontend.pages.history import HistoryPage
 from frontend.pages.reports import ReportsPage
 from frontend.pages.settings import SettingsPage
 from frontend.pages.live_monitoring import LiveMonitoringPage
+from frontend.pages.network_topology import NetworkTopologyPage
 
 from frontend.workers.capture_worker import CaptureWorker
 
@@ -197,6 +198,7 @@ class MainWindow(QMainWindow):
             "Reports",
             "Settings",
             "Live Monitoring",
+            "Network Topology",
         ]
 
         self.navigation_group = QButtonGroup(self)
@@ -456,6 +458,8 @@ class MainWindow(QMainWindow):
             self.live_monitoring_activity_changed
         )
 
+        self.topology_page = NetworkTopologyPage()
+
         application_pages = [
             self.dashboard_page,
             self.network_page,
@@ -465,6 +469,7 @@ class MainWindow(QMainWindow):
             self.reports_page,
             self.settings_page,
             self.live_monitoring_page,
+            self.topology_page,
         ]
 
         for page in application_pages:
@@ -740,7 +745,13 @@ class MainWindow(QMainWindow):
 
         self.pages.setCurrentIndex(index)
 
-        self.monitoring_panel.setVisible(index != 7)
+        self.monitoring_panel.setVisible(
+            index not in (7, 8)
+        )
+
+        if index == 8:
+
+            self.topology_page.refresh_sessions()
 
     # Section 18: Safe application shutdown
 

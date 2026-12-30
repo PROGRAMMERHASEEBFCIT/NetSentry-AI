@@ -1,5 +1,6 @@
 charset-normalizer==3.5.3
 colorama==0.4.6
+networkx==3.7
 numpy==2.5.5
 pillow==13.0.0
 pyqtgraph==0.14.0

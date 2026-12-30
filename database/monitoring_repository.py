@@ -295,3 +295,41 @@ def get_recent_metrics(run_id, limit=60):
 
     finally:
         connection.close()
+
+
+def get_completed_runs(limit=100):
+    """Retrieve recent finalized monitoring sessions."""
+
+    if type(limit) is not int or not 1 <= limit <= 500:
+        raise ValueError("Limit must be between 1 and 500.")
+
+    connection = get_connection()
+
+    try:
+
+        connection.row_factory = sqlite3.Row
+
+        rows = connection.execute("""
+            SELECT
+                run_id,
+                interface,
+                started_at,
+                ended_at,
+                status,
+                total_packets,
+                total_bytes
+            FROM monitoring_runs
+            WHERE status IN (
+                'completed',
+                'stopped',
+                'failed',
+                'interrupted'
+            )
+            ORDER BY run_id DESC
+            LIMIT ?
+        """, (limit,)).fetchall()
+
+        return [dict(row) for row in rows]
+
+    finally:
+        connection.close()
