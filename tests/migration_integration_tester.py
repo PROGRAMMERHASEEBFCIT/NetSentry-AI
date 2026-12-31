@@ -43,7 +43,7 @@ class MigrationIntegrationTests(unittest.TestCase):
 
         self.assertEqual(
             get_schema_version(self.path),
-            4
+            5
         )
 
         with closing(sqlite3.connect(self.path)) as connection, connection:
@@ -68,7 +68,9 @@ class MigrationIntegrationTests(unittest.TestCase):
             "live_security_alerts",
             "topology_windows",
             "network_endpoints",
-            "network_connections"
+            "network_connections",
+            "ids_executions",
+            "ids_alerts"
         }
 
         self.assertEqual(tables, expected)
@@ -91,7 +93,7 @@ class MigrationIntegrationTests(unittest.TestCase):
                 FROM schema_migrations
             """).fetchone()[0]
 
-        self.assertEqual(count, 4)
+        self.assertEqual(count, 5)
 
     def test_legacy_data_preservation(self):
 
@@ -128,7 +130,7 @@ class MigrationIntegrationTests(unittest.TestCase):
 
         self.assertEqual(
             get_schema_version(self.path),
-            4
+            5
         )
 
         with closing(sqlite3.connect(self.path)) as connection, connection:
@@ -338,21 +340,34 @@ class MigrationIntegrationTests(unittest.TestCase):
 
         original = read_records()
 
-        self.assertEqual(
-            run_migrations(self.path), [4]
-        )
+        version_four_migrations = {
+            version: migration
+            for version, migration
+            in migration_manager.MIGRATIONS.items()
+            if version <= 4
+        }
 
-        self.assertEqual(
-            get_schema_version(self.path), 4
-        )
+        with patch.object(
+            migration_manager,
+            "MIGRATIONS",
+            version_four_migrations
+        ):
 
-        self.assertEqual(
-            read_records(), original
-        )
+            self.assertEqual(
+                run_migrations(self.path), [4]
+            )
 
-        self.assertEqual(
-            run_migrations(self.path), []
-        )
+            self.assertEqual(
+                get_schema_version(self.path), 4
+            )
+
+            self.assertEqual(
+                read_records(), original
+            )
+
+            self.assertEqual(
+                run_migrations(self.path), []
+            )
 
         with closing(
             sqlite3.connect(self.path)
