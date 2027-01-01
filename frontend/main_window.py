@@ -32,6 +32,7 @@ from frontend.pages.reports import ReportsPage
 from frontend.pages.settings import SettingsPage
 from frontend.pages.live_monitoring import LiveMonitoringPage
 from frontend.pages.network_topology import NetworkTopologyPage
+from frontend.pages.ids_investigation import IDSInvestigationPage
 
 from frontend.workers.capture_worker import CaptureWorker
 
@@ -199,6 +200,7 @@ class MainWindow(QMainWindow):
             "Settings",
             "Live Monitoring",
             "Network Topology",
+            "IDS Investigation",
         ]
 
         self.navigation_group = QButtonGroup(self)
@@ -372,6 +374,9 @@ class MainWindow(QMainWindow):
 
     def load_interfaces(self):
 
+        if self.is_ids_active():
+            return
+
         if self.capture_worker is not None:
             return
 
@@ -460,6 +465,14 @@ class MainWindow(QMainWindow):
 
         self.topology_page = NetworkTopologyPage()
 
+        self.ids_page = IDSInvestigationPage(
+            can_start=self.can_start_ids_analysis
+        )
+
+        self.ids_page.active_changed.connect(
+            self.ids_activity_changed
+        )
+
         application_pages = [
             self.dashboard_page,
             self.network_page,
@@ -470,6 +483,7 @@ class MainWindow(QMainWindow):
             self.settings_page,
             self.live_monitoring_page,
             self.topology_page,
+            self.ids_page,
         ]
 
         for page in application_pages:
@@ -489,6 +503,7 @@ class MainWindow(QMainWindow):
         self.start_button.setEnabled(
             self.capture_worker is None
             and not self.is_live_monitoring_active()
+            and not self.is_ids_active()
             and self.interface_selector.count() > 0
         )
 
@@ -499,6 +514,9 @@ class MainWindow(QMainWindow):
     # Section 10: Start network monitoring
 
     def start_monitoring(self):
+
+        if self.is_ids_active():
+            return
 
         if self.capture_worker is not None:
 
@@ -581,6 +599,9 @@ class MainWindow(QMainWindow):
         if self.ai_page.is_busy():
             return
 
+        if self.is_ids_active():
+            return
+
         self.set_monitoring_state(True)
 
         self.capture_worker = CaptureWorker(interface, duration)
@@ -601,7 +622,9 @@ class MainWindow(QMainWindow):
 
         live_active = self.is_live_monitoring_active()
 
-        busy = active or live_active
+        ids_active = self.is_ids_active()
+
+        busy = active or live_active or ids_active
 
         self.start_button.setEnabled(
             not busy
@@ -626,7 +649,13 @@ class MainWindow(QMainWindow):
         if hasattr(self, "live_monitoring_page"):
 
             self.live_monitoring_page.set_external_blocked(
-                active
+                active or ids_active
+            )
+
+        if hasattr(self, "ids_page"):
+
+            self.ids_page.set_external_blocked(
+                active or live_active
             )
 
     def is_live_monitoring_active(self):
@@ -639,12 +668,47 @@ class MainWindow(QMainWindow):
 
         return page is not None and page.is_active()
 
+    def is_ids_active(self):
+
+        page = getattr(self, "ids_page", None)
+
+        return page is not None and page.is_active()
+
+    def can_start_ids_analysis(self):
+
+        return (
+            self.capture_worker is None
+            and not self.is_live_monitoring_active()
+            and not self.ai_page.is_busy()
+            and not self.is_ids_active()
+        )
+
+    def ids_activity_changed(self, active):
+
+        self.set_monitoring_state(
+            self.capture_worker is not None
+        )
+
+        if active:
+
+            self.monitoring_status.setText(
+                "Offline IDS analysis active."
+            )
+
+        else:
+
+            self.monitoring_status.setText(
+                "IDS processing finished. "
+                "See IDS Investigation for results."
+            )
+
     def can_start_live_monitoring(self):
 
         return (
             self.capture_worker is None
             and not self.ai_page.is_busy()
             and not self.is_live_monitoring_active()
+            and not self.is_ids_active()
         )
 
     def live_monitoring_activity_changed(self, active):
@@ -746,16 +810,40 @@ class MainWindow(QMainWindow):
         self.pages.setCurrentIndex(index)
 
         self.monitoring_panel.setVisible(
-            index not in (7, 8)
+            index not in (7, 8, 9)
         )
 
         if index == 8:
 
             self.topology_page.refresh_sessions()
 
+        if index == 9 and not self.is_ids_active():
+
+            self.ids_page.refresh_history()
+
     # Section 18: Safe application shutdown
 
     def closeEvent(self, event):
+
+        if self.is_ids_active():
+
+            event.ignore()
+
+            self.change_page(9)
+
+            button = self.navigation_group.button(9)
+
+            if button is not None:
+                button.setChecked(True)
+
+            QMessageBox.information(
+                self,
+                "IDS Analysis Active",
+                "Please wait for IDS processing to finish "
+                "before closing the application."
+            )
+
+            return
 
         if self.is_live_monitoring_active():
 

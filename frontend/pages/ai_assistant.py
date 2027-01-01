@@ -282,6 +282,9 @@ class AIAssistantPage(QWidget):
 
     def send_question(self):
 
+        if not self.isEnabled():
+            return
+
         if self.worker is not None:
 
             return

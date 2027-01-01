@@ -257,18 +257,18 @@ class MainWindowIntegrationTests(unittest.TestCase):
 
         APP.processEvents()
 
-    def test_nine_application_pages(self):
+    def test_ten_application_pages(self):
 
         self.assertEqual(
             self.window.pages.count(),
-            9
+            10
         )
 
-    def test_nine_navigation_buttons(self):
+    def test_ten_navigation_buttons(self):
 
         self.assertEqual(
             len(self.window.navigation_group.buttons()),
-            9
+            10
         )
 
     def test_live_page_registration(self):
