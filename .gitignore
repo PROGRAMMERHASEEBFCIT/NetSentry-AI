@@ -50,3 +50,14 @@ build/
 # Temporary files
 *.tmp
 *.swp
+
+# Machine learning runtime artifacts
+ml_artifacts/
+ml_datasets/
+ml_models/
+*.joblib
+*.pkl
+*.pickle
+*.npy
+*.npz
+*.parquet
